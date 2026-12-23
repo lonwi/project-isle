@@ -2,9 +2,9 @@ import { Texture } from 'pixi.js'
 import { TILE_H, TILE_W } from './iso.ts'
 
 export interface Atlas {
-  tiles: Record<string, Texture>
   trees: Texture[]
   palms: Texture[]
+  ferns: Texture[]
   buildings: Record<string, Texture>
   agents: Record<string, Texture>
   extras: Record<string, Texture>
@@ -13,21 +13,10 @@ export interface Atlas {
 const canvases: HTMLCanvasElement[] = []
 
 export function bakeAtlas(): Atlas {
-  const tiles: Record<string, Texture> = {
-    ocean: bakeTile('ocean'),
-    sand: bakeTile('sand'),
-    grass: bakeTile('grass'),
-    forest: bakeTile('forest'),
-    jungle: bakeTile('jungle'),
-    river: bakeTile('river'),
-    rock: bakeTile('rock'),
-    clearing: bakeTile('clearing'),
-    fog: bakeTile('fog'),
-  }
   return {
-    tiles,
-    trees: [bakeTree(0), bakeTree(1), bakeTree(2), bakeTree(3)],
-    palms: [bakePalm(0), bakePalm(1)],
+    trees: [bakeCanopy(0), bakeCanopy(1), bakeCanopy(2), bakeCanopy(3), bakeCanopy(4), bakeCanopy(5)],
+    palms: [bakePalm(0), bakePalm(1), bakePalm(2)],
+    ferns: [bakeFern(0), bakeFern(1)],
     buildings: {
       hq: bakeBuilding('hq'),
       village: bakeBuilding('village'),
@@ -45,6 +34,8 @@ export function bakeAtlas(): Atlas {
       logs: bakeLogs(),
       rock: bakeRock(),
       highlight: bakeHighlight(),
+      shadow: bakeShadow(),
+      flower: bakeFlower(),
     },
   }
 }
@@ -63,204 +54,207 @@ function toTexture(canvas: HTMLCanvasElement): Texture {
   return Texture.from(canvas)
 }
 
-function diamond(ctx: CanvasRenderingContext2D, w: number, h: number, top = 0): void {
+function bakeCanopy(variant: number): Texture {
+  const { canvas, ctx } = makeCanvas(92, 78)
+  const palettes = [
+    ['#1f5a32', '#2f7a3c', '#4f9a48', '#8fbf62'],
+    ['#245832', '#3a8640', '#67a84e', '#c6d878'],
+    ['#1c4e30', '#2c6e38', '#458c42', '#6eaa58'],
+    ['#2a6230', '#3f8a3a', '#78b050', '#e7d27a'],
+    ['#184828', '#2a6840', '#3f8f55', '#9fd07a'],
+    ['#214f2c', '#34743a', '#5c9a46', '#8fbf62'],
+  ]
+  const colors = palettes[variant % palettes.length]
+  ctx.fillStyle = 'rgba(18, 28, 14, 0.28)'
   ctx.beginPath()
-  ctx.moveTo(w / 2, top)
-  ctx.lineTo(w, top + h / 2)
-  ctx.lineTo(w / 2, top + h)
-  ctx.lineTo(0, top + h / 2)
-  ctx.closePath()
-}
+  ctx.ellipse(50, 68, 28, 8, 0.15, 0, Math.PI * 2)
+  ctx.fill()
 
-function bakeTile(kind: string): Texture {
-  const w = TILE_W
-  const h = TILE_H + 10
-  const { canvas, ctx } = makeCanvas(w, h)
-  const palette = tilePalette(kind)
-  ctx.save()
-  diamond(ctx, w, TILE_H)
-  ctx.clip()
-  const grd = ctx.createLinearGradient(0, 0, w, TILE_H)
-  grd.addColorStop(0, palette.light)
-  grd.addColorStop(0.55, palette.mid)
-  grd.addColorStop(1, palette.dark)
-  ctx.fillStyle = grd
-  ctx.fillRect(0, 0, w, TILE_H)
-  for (let i = 0; i < 18; i++) {
-    ctx.fillStyle = i % 2 === 0 ? palette.speck : palette.dark
-    ctx.globalAlpha = 0.18
+  for (let i = 0; i < 16; i++) {
+    const px = 18 + ((i * 17 + variant * 9) % 58)
+    const py = 16 + ((i * 13 + variant * 5) % 36)
+    const rx = 8 + ((i + variant) % 5) * 2.2
+    const ry = 5 + ((i * 3 + variant) % 4) * 1.6
+    ctx.fillStyle = colors[i % colors.length]
     ctx.beginPath()
-    ctx.ellipse(8 + ((i * 17) % (w - 10)), 6 + ((i * 11) % (TILE_H - 8)), 5 + (i % 3), 2.4, 0.4, 0, Math.PI * 2)
+    ctx.ellipse(px, py, rx, ry, ((i % 5) - 2) * 0.25, 0, Math.PI * 2)
     ctx.fill()
   }
-  ctx.globalAlpha = 1
-  if (kind === 'ocean' || kind === 'river') {
-    ctx.strokeStyle = 'rgba(220,255,250,0.28)'
-    ctx.lineWidth = 1.2
-    for (let i = 0; i < 4; i++) {
+  ctx.fillStyle = 'rgba(232, 244, 176, 0.28)'
+  ctx.beginPath()
+  ctx.ellipse(36, 26, 10, 6, -0.5, 0, Math.PI * 2)
+  ctx.fill()
+  if (variant === 2 || variant === 5) {
+    ctx.fillStyle = variant === 2 ? '#e7a0b8' : '#f0d27a'
+    for (let i = 0; i < 5; i++) {
       ctx.beginPath()
-      ctx.moveTo(10, 10 + i * 7)
-      ctx.quadraticCurveTo(w / 2, 6 + i * 7, w - 10, 12 + i * 7)
-      ctx.stroke()
+      ctx.arc(30 + i * 8, 34 + (i % 2) * 6, 2.1, 0, Math.PI * 2)
+      ctx.fill()
     }
   }
-  if (kind === 'sand') {
-    ctx.fillStyle = 'rgba(255,244,214,0.35)'
-    ctx.fillRect(0, TILE_H * 0.45, w, 4)
-  }
-  ctx.restore()
-
-  ctx.save()
-  diamond(ctx, w, TILE_H)
-  ctx.strokeStyle = palette.edge
-  ctx.globalAlpha = kind === 'ocean' ? 0.18 : 0.55
-  ctx.lineWidth = 1
-  ctx.stroke()
-  ctx.globalAlpha = 1
-  ctx.restore()
-
-  ctx.fillStyle = palette.side
-  ctx.beginPath()
-  ctx.moveTo(0, TILE_H / 2)
-  ctx.lineTo(w / 2, TILE_H)
-  ctx.lineTo(w / 2, TILE_H + 8)
-  ctx.lineTo(0, TILE_H / 2 + 8)
-  ctx.closePath()
-  ctx.fill()
-  ctx.beginPath()
-  ctx.moveTo(w, TILE_H / 2)
-  ctx.lineTo(w / 2, TILE_H)
-  ctx.lineTo(w / 2, TILE_H + 8)
-  ctx.lineTo(w, TILE_H / 2 + 8)
-  ctx.closePath()
-  ctx.fillStyle = palette.sideDark
-  ctx.fill()
-  return toTexture(canvas)
-}
-
-function tilePalette(kind: string): {
-  light: string
-  mid: string
-  dark: string
-  speck: string
-  edge: string
-  side: string
-  sideDark: string
-} {
-  switch (kind) {
-    case 'ocean':
-      return { light: '#3ec6c0', mid: '#1f9aa8', dark: '#147888', speck: '#9af0e4', edge: '#1b7f86', side: '#126872', sideDark: '#0d4f58' }
-    case 'sand':
-      return { light: '#f0ddb0', mid: '#e0c48a', dark: '#c9a56a', speck: '#fff3d2', edge: '#c4a36a', side: '#b89058', sideDark: '#9a7544' }
-    case 'grass':
-      return { light: '#8fbf62', mid: '#6ea34a', dark: '#4f8338', speck: '#c5e08a', edge: '#4d7a34', side: '#3f6c2c', sideDark: '#2f5222' }
-    case 'forest':
-      return { light: '#4f8f45', mid: '#2f6d38', dark: '#1f522c', speck: '#7fb86a', edge: '#1d4a28', side: '#1a4024', sideDark: '#12301a' }
-    case 'jungle':
-      return { light: '#2f6a38', mid: '#1d4c2a', dark: '#12361e', speck: '#4f8a52', edge: '#0f2c18', side: '#0e2816', sideDark: '#0a1c10' }
-    case 'river':
-      return { light: '#4fd0c8', mid: '#2aa8b4', dark: '#1b7f90', speck: '#c8fff6', edge: '#1a7380', side: '#166470', sideDark: '#104850' }
-    case 'rock':
-      return { light: '#b7b1a4', mid: '#8d877c', dark: '#6b665e', speck: '#d8d2c6', edge: '#5c5850', side: '#5a564e', sideDark: '#403c36' }
-    case 'fog':
-      return { light: '#1a3328', mid: '#12261d', dark: '#0c1a14', speck: '#2a4a38', edge: '#0a1611', side: '#0a1410', sideDark: '#07100c' }
-    default:
-      return { light: '#c4a46a', mid: '#a7844e', dark: '#86683a', speck: '#e0c48a', edge: '#7a5c32', side: '#6e522c', sideDark: '#543e22' }
-  }
-}
-
-function bakeTree(variant: number): Texture {
-  const { canvas, ctx } = makeCanvas(64, 84)
-  ctx.fillStyle = 'rgba(20,30,16,0.22)'
-  ctx.beginPath()
-  ctx.ellipse(32, 78, 18, 6, 0, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.fillStyle = '#6a4528'
-  ctx.fillRect(29, 46, 7, 28)
-  const greens = ['#2f7a3a', '#3f9448', '#246433', '#4eaa55']
-  const blobs = [
-    [32, 32, 22],
-    [20, 40, 14],
-    [44, 39, 15],
-    [32, 20, 16],
-  ]
-  blobs.forEach((b, i) => {
-    ctx.fillStyle = greens[(variant + i) % greens.length]
-    ctx.beginPath()
-    ctx.ellipse(b[0], b[1], b[2], b[2] * 0.78, 0, 0, Math.PI * 2)
-    ctx.fill()
-  })
-  ctx.fillStyle = 'rgba(210,240,160,0.28)'
-  ctx.beginPath()
-  ctx.ellipse(24, 22, 7, 5, -0.4, 0, Math.PI * 2)
-  ctx.fill()
   return toTexture(canvas)
 }
 
 function bakePalm(variant: number): Texture {
-  const { canvas, ctx } = makeCanvas(52, 70)
-  ctx.fillStyle = 'rgba(20,30,16,0.2)'
+  const { canvas, ctx } = makeCanvas(64, 86)
+  ctx.fillStyle = 'rgba(18, 28, 14, 0.24)'
   ctx.beginPath()
-  ctx.ellipse(26, 64, 12, 4, 0, 0, Math.PI * 2)
+  ctx.ellipse(34, 78, 16, 5, 0, 0, Math.PI * 2)
   ctx.fill()
   ctx.strokeStyle = '#8a5a32'
-  ctx.lineWidth = 4
+  ctx.lineWidth = 4.5
   ctx.beginPath()
-  ctx.moveTo(26, 62)
-  ctx.quadraticCurveTo(24 + variant * 3, 40, 28, 24)
+  ctx.moveTo(30, 76)
+  ctx.quadraticCurveTo(26 + variant * 4, 48, 34, 28)
   ctx.stroke()
-  ctx.strokeStyle = '#3f9a4a'
-  ctx.lineWidth = 3
-  for (let i = 0; i < 6; i++) {
-    const a = -Math.PI / 2 + (i - 2.5) * 0.45
+  const fronds = ['#2f8a42', '#3f9a4c', '#67b45a', '#1f6a34']
+  for (let i = 0; i < 7; i++) {
+    const a = -Math.PI * 0.95 + i * 0.38
+    ctx.strokeStyle = fronds[i % fronds.length]
+    ctx.lineWidth = 3.2
     ctx.beginPath()
-    ctx.moveTo(28, 24)
-    ctx.quadraticCurveTo(28 + Math.cos(a) * 16, 24 + Math.sin(a) * 10, 28 + Math.cos(a) * 22, 28 + Math.sin(a) * 16)
+    ctx.moveTo(34, 28)
+    ctx.quadraticCurveTo(34 + Math.cos(a) * 18, 26 + Math.sin(a) * 8, 34 + Math.cos(a) * 26, 34 + Math.sin(a) * 16)
+    ctx.stroke()
+  }
+  return toTexture(canvas)
+}
+
+function bakeFern(variant: number): Texture {
+  const { canvas, ctx } = makeCanvas(36, 28)
+  ctx.strokeStyle = variant === 0 ? '#3f8a46' : '#2f6e3c'
+  ctx.lineWidth = 1.6
+  for (let i = 0; i < 5; i++) {
+    ctx.beginPath()
+    ctx.moveTo(18, 24)
+    ctx.quadraticCurveTo(18 + (i - 2) * 6, 12, 18 + (i - 2) * 10, 8 + (i % 2) * 3)
     ctx.stroke()
   }
   return toTexture(canvas)
 }
 
 function bakeBuilding(kind: string): Texture {
-  const { canvas, ctx } = makeCanvas(118, 108)
-  ctx.fillStyle = 'rgba(16,24,14,0.25)'
+  const { canvas, ctx } = makeCanvas(150, 128)
+  ctx.fillStyle = 'rgba(16, 24, 14, 0.28)'
   ctx.beginPath()
-  ctx.ellipse(59, 98, 36, 8, 0, 0, Math.PI * 2)
+  ctx.ellipse(78, 116, 48, 10, 0.1, 0, Math.PI * 2)
   ctx.fill()
 
-  if (kind === 'eco_lodge') {
-    drawIsoBox(ctx, 59, 74, 42, 22, '#8a5a34', '#6d4528')
-    drawThatch(ctx, 59, 50, 50, '#c4a05a', '#8d6a32')
-    ctx.fillStyle = '#d8c08a'
-    ctx.fillRect(52, 64, 14, 14)
-    ctx.fillStyle = '#3a6a78'
-    ctx.fillRect(36, 64, 10, 10)
-    ctx.fillRect(72, 64, 10, 10)
+  if (kind === 'village') {
+    drawHut(ctx, 42, 78, 0.86)
+    drawHut(ctx, 78, 70, 1)
+    drawHut(ctx, 112, 82, 0.9)
+    drawHut(ctx, 64, 96, 0.78)
+    drawHut(ctx, 98, 100, 0.72)
+    ctx.fillStyle = '#c4b08a'
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath()
+      ctx.ellipse(58 + i * 8, 108, 3.2, 1.6, 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
   } else if (kind === 'logging_camp') {
-    drawIsoBox(ctx, 59, 76, 38, 18, '#7a5a38', '#5c4228')
-    ctx.fillStyle = '#5a4030'
-    ctx.fillRect(28, 60, 62, 8)
-    ctx.fillStyle = '#c4a05a'
-    for (let i = 0; i < 5; i++) ctx.fillRect(30 + i * 12, 52, 10, 10)
+    ctx.fillStyle = 'rgba(122, 86, 48, 0.55)'
+    ctx.beginPath()
+    ctx.ellipse(76, 100, 52, 16, 0, 0, Math.PI * 2)
+    ctx.fill()
+    drawShed(ctx, 70, 78)
+    drawLogStack(ctx, 108, 92)
+    drawLogStack(ctx, 40, 96)
+    ctx.strokeStyle = 'rgba(90, 64, 36, 0.7)'
+    ctx.lineWidth = 3
+    ctx.beginPath()
+    ctx.moveTo(28, 108)
+    ctx.quadraticCurveTo(70, 100, 124, 110)
+    ctx.stroke()
+  } else if (kind === 'eco_lodge') {
+    drawStilts(ctx, 74, 92)
+    drawIsoBox(ctx, 74, 78, 36, 18, '#8a5a34', '#6d4528')
+    drawThatch(ctx, 74, 54, 46, '#d2b06a', '#8d6a32')
+    ctx.fillStyle = '#efe0b0'
+    ctx.fillRect(68, 70, 12, 14)
+    ctx.fillStyle = '#3a6a78'
+    ctx.fillRect(50, 70, 10, 10)
+    ctx.fillRect(90, 70, 10, 10)
+    drawPalmMini(ctx, 28, 96)
+    drawPalmMini(ctx, 118, 100)
   } else if (kind === 'ranger_station') {
-    drawIsoBox(ctx, 59, 74, 34, 20, '#6d7a48', '#536038')
-    drawThatch(ctx, 59, 52, 38, '#7d9a52', '#4f6a34')
-    ctx.fillStyle = '#dfe8c8'
-    ctx.fillRect(54, 64, 10, 14)
-  } else if (kind === 'hq') {
-    drawIsoBox(ctx, 59, 74, 40, 20, '#6a5840', '#4e4030')
-    drawThatch(ctx, 59, 50, 46, '#b8894a', '#7a5a2c')
-    ctx.fillStyle = '#efe2b8'
-    ctx.fillRect(53, 64, 12, 16)
+    drawIsoBox(ctx, 74, 80, 30, 18, '#6d7a48', '#536038')
+    drawThatch(ctx, 74, 56, 36, '#8aaa58', '#4f6a34')
+    ctx.fillStyle = '#e7efd0'
+    ctx.fillRect(69, 70, 10, 14)
   } else {
-    drawIsoBox(ctx, 38, 76, 20, 16, '#8a6238', '#6a4a28')
-    drawThatch(ctx, 38, 60, 24, '#c9a45c', '#8a6a34')
-    drawIsoBox(ctx, 76, 78, 22, 16, '#7d5834', '#5e4024')
-    drawThatch(ctx, 76, 60, 26, '#d0ae64', '#8f6c36')
-    drawIsoBox(ctx, 58, 88, 18, 14, '#91643a', '#6c4a28')
-    drawThatch(ctx, 58, 72, 20, '#c49a52', '#7e5c2e')
+    drawIsoBox(ctx, 74, 80, 38, 18, '#6a5840', '#4e4030')
+    drawThatch(ctx, 74, 54, 44, '#c49652', '#7a5a2c')
+    ctx.fillStyle = '#efe2b8'
+    ctx.fillRect(68, 70, 12, 16)
+    ctx.fillStyle = '#3d6f8a'
+    ctx.fillRect(52, 72, 9, 9)
   }
   return toTexture(canvas)
+}
+
+function drawHut(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale: number): void {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.scale(scale, scale)
+  ctx.fillStyle = '#6a4528'
+  ctx.fillRect(-10, 2, 3, 12)
+  ctx.fillRect(7, 2, 3, 12)
+  drawIsoBox(ctx, 0, 0, 16, 12, '#8a5e38', '#6a4528')
+  drawThatch(ctx, 0, -14, 20, '#d2b06a', '#8a6834')
+  ctx.restore()
+}
+
+function drawShed(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  drawIsoBox(ctx, cx, cy, 28, 16, '#7a5a38', '#5c4228')
+  ctx.fillStyle = '#5a4030'
+  ctx.beginPath()
+  ctx.moveTo(cx - 32, cy - 8)
+  ctx.lineTo(cx, cy - 24)
+  ctx.lineTo(cx + 32, cy - 8)
+  ctx.lineTo(cx, cy + 2)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = '#c4a06a'
+  ctx.fillRect(cx - 6, cy - 2, 12, 14)
+}
+
+function drawLogStack(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < 3 - row; i++) {
+      ctx.fillStyle = row % 2 === 0 ? '#8a5a32' : '#a06a3c'
+      ctx.fillRect(x + i * 12, y - row * 6, 22, 5)
+      ctx.fillStyle = '#d2b07a'
+      ctx.beginPath()
+      ctx.arc(x + i * 12 + 2, y - row * 6 + 2.5, 2.2, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+}
+
+function drawStilts(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+  ctx.fillStyle = '#6a4528'
+  ctx.fillRect(cx - 22, cy - 8, 4, 18)
+  ctx.fillRect(cx + 16, cy - 8, 4, 18)
+  ctx.fillRect(cx - 4, cy - 4, 4, 16)
+}
+
+function drawPalmMini(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.strokeStyle = '#8a5a32'
+  ctx.lineWidth = 3
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.quadraticCurveTo(x - 2, y - 16, x + 2, y - 28)
+  ctx.stroke()
+  ctx.strokeStyle = '#3f9a4a'
+  ctx.lineWidth = 2
+  for (let i = 0; i < 5; i++) {
+    const a = -2.4 + i * 0.45
+    ctx.beginPath()
+    ctx.moveTo(x + 2, y - 28)
+    ctx.lineTo(x + 2 + Math.cos(a) * 14, y - 24 + Math.sin(a) * 8)
+    ctx.stroke()
+  }
 }
 
 function drawIsoBox(
@@ -317,11 +311,13 @@ function drawThatch(
 
 function bakeRoad(): Texture {
   const { canvas, ctx } = makeCanvas(TILE_W, TILE_H)
-  diamond(ctx, TILE_W, TILE_H)
-  ctx.fillStyle = 'rgba(168,132,78,0.85)'
+  const grd = ctx.createRadialGradient(TILE_W / 2, TILE_H / 2, 2, TILE_W / 2, TILE_H / 2, 28)
+  grd.addColorStop(0, 'rgba(168, 132, 78, 0.8)')
+  grd.addColorStop(1, 'rgba(168, 132, 78, 0)')
+  ctx.fillStyle = grd
+  ctx.beginPath()
+  ctx.ellipse(TILE_W / 2, TILE_H / 2, 30, 12, 0, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = 'rgba(90,64,32,0.7)'
-  ctx.stroke()
   return toTexture(canvas)
 }
 
@@ -338,13 +334,21 @@ function bakeAgent(role: string): Texture {
   ctx.beginPath()
   ctx.arc(22, 19, 8, 0, Math.PI * 2)
   ctx.fill()
-  ctx.fillStyle = role === 'envoy' ? '#d8c48a' : '#3a2a1c'
-  ctx.beginPath()
-  ctx.ellipse(22, 14, 10, 5, 0, Math.PI, Math.PI * 2)
-  ctx.fill()
-  if (role === 'envoy') {
-    ctx.fillStyle = '#c4a05a'
-    ctx.fillRect(12, 13, 20, 4)
+  if (role === 'scout') {
+    ctx.fillStyle = '#2f5a34'
+    ctx.beginPath()
+    ctx.ellipse(22, 13, 11, 4, 0, Math.PI, Math.PI * 2)
+    ctx.fill()
+  } else if (role === 'builder') {
+    ctx.fillStyle = '#e0b15a'
+    ctx.fillRect(12, 12, 20, 5)
+    ctx.fillStyle = '#c4783a'
+    ctx.fillRect(16, 8, 12, 5)
+  } else {
+    ctx.fillStyle = '#d8c48a'
+    ctx.beginPath()
+    ctx.ellipse(22, 14, 12, 4, 0, 0, Math.PI * 2)
+    ctx.fill()
   }
   ctx.fillStyle = '#2a2118'
   ctx.fillRect(16, 44, 5, 10)
@@ -366,13 +370,24 @@ function bakeLogs(): Texture {
 }
 
 function bakeRock(): Texture {
-  const { canvas, ctx } = makeCanvas(28, 22)
+  const { canvas, ctx } = makeCanvas(34, 26)
+  ctx.fillStyle = 'rgba(20, 24, 16, 0.22)'
+  ctx.beginPath()
+  ctx.ellipse(18, 22, 12, 3.5, 0, 0, Math.PI * 2)
+  ctx.fill()
   ctx.fillStyle = '#8d877c'
   ctx.beginPath()
-  ctx.moveTo(4, 16)
-  ctx.lineTo(10, 6)
-  ctx.lineTo(22, 8)
-  ctx.lineTo(24, 16)
+  ctx.moveTo(4, 18)
+  ctx.lineTo(12, 6)
+  ctx.lineTo(26, 8)
+  ctx.lineTo(30, 18)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = 'rgba(230, 226, 214, 0.35)'
+  ctx.beginPath()
+  ctx.moveTo(12, 6)
+  ctx.lineTo(18, 12)
+  ctx.lineTo(10, 14)
   ctx.closePath()
   ctx.fill()
   return toTexture(canvas)
@@ -380,11 +395,35 @@ function bakeRock(): Texture {
 
 function bakeHighlight(): Texture {
   const { canvas, ctx } = makeCanvas(TILE_W, TILE_H)
-  diamond(ctx, TILE_W, TILE_H)
-  ctx.fillStyle = 'rgba(186, 230, 120, 0.16)'
+  const grd = ctx.createRadialGradient(TILE_W / 2, TILE_H / 2, 2, TILE_W / 2, TILE_H / 2, 28)
+  grd.addColorStop(0, 'rgba(214, 240, 150, 0.34)')
+  grd.addColorStop(1, 'rgba(214, 240, 150, 0)')
+  ctx.fillStyle = grd
+  ctx.beginPath()
+  ctx.ellipse(TILE_W / 2, TILE_H / 2, 28, 13, 0, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = 'rgba(230, 255, 180, 0.55)'
-  ctx.lineWidth = 1.5
-  ctx.stroke()
+  return toTexture(canvas)
+}
+
+function bakeShadow(): Texture {
+  const { canvas, ctx } = makeCanvas(48, 20)
+  const grd = ctx.createRadialGradient(24, 10, 2, 24, 10, 22)
+  grd.addColorStop(0, 'rgba(16, 24, 12, 0.32)')
+  grd.addColorStop(1, 'rgba(16, 24, 12, 0)')
+  ctx.fillStyle = grd
+  ctx.fillRect(0, 0, 48, 20)
+  return toTexture(canvas)
+}
+
+function bakeFlower(): Texture {
+  const { canvas, ctx } = makeCanvas(16, 16)
+  ctx.fillStyle = '#e7a0b8'
+  ctx.beginPath()
+  ctx.arc(8, 8, 3, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#f0d27a'
+  ctx.beginPath()
+  ctx.arc(8, 8, 1.3, 0, Math.PI * 2)
+  ctx.fill()
   return toTexture(canvas)
 }

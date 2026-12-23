@@ -6,8 +6,13 @@ export const GAME_CONFIG = {
   saveKey: 'selva-accord-save-v1',
   localeKey: 'selva-accord-locale',
   audioKey: 'selva-accord-audio',
-  mapWidth: 28,
-  mapHeight: 28,
+  mapWidth: 48,
+  mapHeight: 48,
+  islandSizes: {
+    small: 32,
+    medium: 48,
+    large: 64,
+  },
   tickMs: 100,
   cycleTicks: 40,
   maxQueue: 3,
@@ -16,7 +21,7 @@ export const GAME_CONFIG = {
   startingSeed: 1995,
   mission: {
     emu: 680,
-    biodiversity: 70,
+    biodiversity: 78,
     trust: 68,
   },
 } as const

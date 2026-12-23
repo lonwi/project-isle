@@ -2,8 +2,6 @@ import { GAME_CONFIG } from '../config.ts'
 import {
   BUILD_COST,
   CYCLE_TICKS,
-  MAP_H,
-  MAP_W,
   MAX_QUEUE,
   MOVE_TICKS,
   SAVE_VERSION,
@@ -23,6 +21,7 @@ import {
   reachableKeys,
   tileAt,
 } from './pathfinding.ts'
+import { migrateState } from './save.ts'
 import { mulberry32 } from './rng.ts'
 import type {
   Agent,
@@ -47,14 +46,14 @@ export class Simulation {
   private state: SimState
   private rng: () => number
 
-  constructor(seed: number = GAME_CONFIG.startingSeed) {
+  constructor(seed: number = GAME_CONFIG.startingSeed, size: number = GAME_CONFIG.mapWidth) {
     this.rng = mulberry32(seed ^ 0x9e3779b9)
-    this.state = createInitialState(seed)
+    this.state = createInitialState(seed, size)
   }
 
   static fromState(state: SimState): Simulation {
     const sim = new Simulation(state.seed)
-    sim.state = structuredClone(state)
+    sim.state = migrateState(structuredClone(state))
     sim.rng = mulberry32((state.seed + state.tick * 13) >>> 0)
     return sim
   }
@@ -268,7 +267,7 @@ export class Simulation {
           if (next) {
             agent.x = next.x
             agent.y = next.y
-            if (agent.role === 'scout') revealAround(this.state.tiles, agent.x, agent.y, 1)
+            if (agent.role === 'scout') revealAround(this.state.tiles, agent.x, agent.y, 2)
           }
           if (agent.path.length === 0) {
             agent.moving = false
@@ -297,7 +296,7 @@ export class Simulation {
     const tile = tileAt(this.state.tiles, x, y)
     if (!tile) return
     if (kind === 'explore') {
-      revealAround(this.state.tiles, x, y, 2)
+      revealAround(this.state.tiles, x, y, 3)
       tile.explored = true
       if (tile.hiddenSite && !tile.discovered) {
         tile.discovered = true
@@ -489,11 +488,11 @@ export class Simulation {
 
   private flowResources(): void {
     const village = this.state.village
-    const foodGain = 6 + village.training * 3
+    const foodGain = 5 + village.training * 3 + this.villages().length * 2
     village.food = clamp(village.food + foodGain, 0, 140)
     village.foodNeed = 5 + this.state.buildings.filter((b) => b.kind === 'eco_lodge' && b.active).length * 2
 
-    const timberNeed = this.sortedBuildings('village').length > 0 ? 1 : 0
+    const timberNeed = Math.max(1, this.villages().length)
     if (this.state.timber >= timberNeed) {
       this.state.timber -= timberNeed
       village.prosperity = clamp(village.prosperity + 2, 0, 100)
@@ -509,7 +508,7 @@ export class Simulation {
 
   private updateVillage(): void {
     const v = this.state.village
-    v.labor = 8 + v.training * 3
+    v.labor = 6 + v.training * 3 + this.villages().length * 3
     v.happiness = clamp(Math.round((v.trust + v.prosperity + Math.min(100, v.food)) / 3), 0, 100)
 
     if (v.laborUsed > v.labor) {
@@ -519,8 +518,7 @@ export class Simulation {
       v.trust = clamp(v.trust - 1, 0, 100)
     }
 
-    const village = this.state.buildings.find((b) => b.kind === 'village')
-    if (village) {
+    for (const village of this.villages()) {
       const local = this.localEcology(village.x, village.y, 3)
       if (local.pollution > 18) {
         v.trust = clamp(v.trust - 4, 0, 100)
@@ -535,8 +533,7 @@ export class Simulation {
   private maybeCrisis(): void {
     if (this.state.crisis || this.state.crisisCooldown > 0) return
     const v = this.state.village
-    const village = this.state.buildings.find((b) => b.kind === 'village')
-    const pollution = village ? this.localEcology(village.x, village.y, 3).pollution : 0
+    const pollution = this.villages().reduce((max, village) => Math.max(max, this.localEcology(village.x, village.y, 3).pollution), 0)
     if (v.trust > 36 && pollution < 28) return
     const kinds = ['illicit_logging', 'unrest', 'cartel'] as const
     const kind = kinds[Math.floor(this.rng() * kinds.length)]
@@ -691,13 +688,13 @@ export class Simulation {
       void road
     }
     if (agent.role === 'envoy') {
-      if (building?.kind === 'village' || chebyshev(tile, this.villagePos()) <= 1) {
+      if (building?.kind === 'village' || this.nearAnyVillage(tile)) {
         actions.push('train_village', 'build_trust')
       }
       if (building?.kind === 'hq' || building?.kind === 'village') {
         actions.push('negotiate_grant')
       }
-      if (this.state.crisis && (building?.kind === 'village' || chebyshev(tile, this.villagePos()) <= 1)) {
+      if (this.state.crisis && (building?.kind === 'village' || this.nearAnyVillage(tile))) {
         actions.push('resolve_crisis')
       }
     }
@@ -731,9 +728,12 @@ export class Simulation {
       }))
   }
 
-  private villagePos(): { x: number; y: number } {
-    const v = this.state.buildings.find((b) => b.kind === 'village')
-    return v ? { x: v.x, y: v.y } : { x: 0, y: 0 }
+  private villages(): Building[] {
+    return this.state.buildings.filter((b) => b.kind === 'village')
+  }
+
+  private nearAnyVillage(tile: { x: number; y: number }): boolean {
+    return this.villages().some((village) => chebyshev(tile, village) <= 1)
   }
 
   private sortedBuildings(kind: BuildingKind): Building[] {
@@ -763,8 +763,8 @@ export class Simulation {
   }
 }
 
-function createInitialState(seed: number): SimState {
-  const island = generateIsland(seed)
+function createInitialState(seed: number, size: number): SimState {
+  const island = generateIsland(seed, size)
   const agents: Agent[] = [
     makeAgent('scout-1', 'scout', island.hq.x, island.hq.y, UPKEEP.scout),
     makeAgent('builder-1', 'builder', island.hq.x, island.hq.y, UPKEEP.builder),
@@ -773,6 +773,8 @@ function createInitialState(seed: number): SimState {
   const state: SimState = {
     version: SAVE_VERSION,
     seed,
+    width: island.width,
+    height: island.height,
     tick: 0,
     speed: 1,
     emu: START.emu,
@@ -842,12 +844,12 @@ function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n))
 }
 
-export function tileIndex(x: number, y: number): number {
-  return idx(x, y)
+export function tileIndex(x: number, y: number, width: number): number {
+  return idx(x, y, width)
 }
 
 export function getTile(state: SimState, x: number, y: number): Tile | undefined {
   return tileAt(state.tiles, x, y)
 }
 
-export { MAP_W, MAP_H, canWalk }
+export { canWalk }

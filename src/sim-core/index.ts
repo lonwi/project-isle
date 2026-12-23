@@ -1,4 +1,5 @@
-export { Simulation, getTile, tileIndex, MAP_W, MAP_H } from './simulation.ts'
+export { Simulation, getTile, tileIndex } from './simulation.ts'
+export { gridWidth, gridHeight } from './pathfinding.ts'
 export { serializeState, deserializeState } from './save.ts'
 export { generateIsland } from './mapgen.ts'
 export { findPath, canWalk, tileAt, isLand } from './pathfinding.ts'

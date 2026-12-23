@@ -148,6 +148,8 @@ export interface EligibleTile {
 export interface SimState {
   version: number
   seed: number
+  width: number
+  height: number
   tick: number
   speed: Speed
   emu: number

@@ -5,7 +5,8 @@ export const MAP_H = GAME_CONFIG.mapHeight
 export const TICK_MS = GAME_CONFIG.tickMs
 export const CYCLE_TICKS = GAME_CONFIG.cycleTicks
 export const MAX_QUEUE = GAME_CONFIG.maxQueue
-export const SAVE_VERSION = 1
+export const SAVE_VERSION = 2
+export const LEGACY_SAVE_VERSION = 1
 
 export const START = {
   emu: 360,
@@ -48,4 +49,4 @@ export const TASK_TICKS = {
   move: 2,
 } as const
 
-export const MOVE_TICKS = 2
+export const MOVE_TICKS = 1

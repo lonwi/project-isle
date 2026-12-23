@@ -21,13 +21,35 @@ function findBuildTile(sim: Simulation, kind: BuildingKind): Tile {
   return tile
 }
 
-function finishAgent(sim: Simulation, agentId: string, limit = 400): void {
+function finishAgent(sim: Simulation, agentId: string, limit = 1600): void {
   for (let i = 0; i < limit; i++) {
     const agent = sim.getState().agents.find((a) => a.id === agentId)
     if (!agent || agent.tasks.length === 0) return
     sim.tick()
   }
   throw new Error(`agent ${agentId} did not finish`)
+}
+
+function landConnected(sim: Simulation): boolean {
+  const state = sim.getState()
+  const hq = state.buildings.find((b) => b.kind === 'hq')!
+  const villages = state.buildings.filter((b) => b.kind === 'village')
+  const seen = new Set<string>([`${hq.x},${hq.y}`])
+  const queue = [{ x: hq.x, y: hq.y }]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = cur.x + dx
+      const y = cur.y + dy
+      const tile = state.tiles[y * state.width + x]
+      if (!tile || tile.kind === 'ocean' || tile.kind === 'river') continue
+      const key = `${x},${y}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      queue.push({ x, y })
+    }
+  }
+  return villages.every((v) => seen.has(`${v.x},${v.y}`))
 }
 
 describe('sim-core', () => {
@@ -41,6 +63,37 @@ describe('sim-core', () => {
     expect(a.getState().emu).toBeGreaterThan(0)
     expect(a.getState().tiles.some((t) => t.timber > 0)).toBe(true)
     expect(a.getState().tiles.some((t) => t.hiddenSite === 'sanctuary')).toBe(true)
+    expect(a.getState().width).toBe(48)
+    expect(a.getState().tiles).toHaveLength(48 * 48)
+  })
+
+  it('generates a connected organic island with villages and a distant sanctuary', () => {
+    const started = performance.now()
+    const sim = new Simulation(1995, 48)
+    const elapsed = performance.now() - started
+    const state = sim.getState()
+    const land = state.tiles.filter((t) => t.kind !== 'ocean')
+    const ocean = state.tiles.filter((t) => t.kind === 'ocean')
+    expect(land.length).toBeGreaterThan(400)
+    expect(ocean.length).toBeGreaterThan(200)
+    expect(state.tiles.some((t) => t.kind === 'river')).toBe(true)
+    expect(state.tiles.some((t) => t.kind === 'sand')).toBe(true)
+    expect(state.tiles.some((t) => t.kind === 'jungle')).toBe(true)
+    expect(state.buildings.filter((b) => b.kind === 'village').length).toBeGreaterThanOrEqual(2)
+    expect(landConnected(sim)).toBe(true)
+    const hq = state.buildings.find((b) => b.kind === 'hq')!
+    const sanctuary = state.tiles.find((t) => t.hiddenSite === 'sanctuary')!
+    expect(Math.hypot(sanctuary.x - hq.x, sanctuary.y - hq.y)).toBeGreaterThan(10)
+    expect(elapsed).toBeLessThan(250)
+  })
+
+  it('supports small and large island sizes', () => {
+    expect(new Simulation(7, 32).getState().tiles).toHaveLength(32 * 32)
+    const large = new Simulation(7, 64)
+    expect(large.getState().width).toBe(64)
+    const t0 = performance.now()
+    for (let i = 0; i < 40; i++) large.tick()
+    expect(performance.now() - t0).toBeLessThan(400)
   })
 
   it('does not advance ticks or agent work while paused', () => {
@@ -188,6 +241,24 @@ describe('sim-core', () => {
     expect(sim.getState().village.trust).toBeLessThan(trustBefore)
   })
 
+  it('lets the builder and envoy reach a fresh island worksite and village', () => {
+    const sim = new Simulation(1995, 48)
+    const builder = sim.getState().agents.find((a) => a.role === 'builder')!
+    const envoy = sim.getState().agents.find((a) => a.role === 'envoy')!
+    const site = findBuildTile(sim, 'logging_camp')
+    const village = sim.getState().buildings.find((b) => b.kind === 'village')!
+    expect(
+      sim.dispatch({
+        agentId: builder.id,
+        kind: 'build',
+        x: site.x,
+        y: site.y,
+        buildingKind: 'logging_camp',
+      }).ok,
+    ).toBe(true)
+    expect(sim.dispatch({ agentId: envoy.id, kind: 'train_village', x: village.x, y: village.y }).ok).toBe(true)
+  })
+
   it('raises trust and training when the envoy works with the village', () => {
     const sim = new Simulation(1995)
     sim.setSpeed(1)
@@ -208,6 +279,19 @@ describe('sim-core', () => {
     expect(loaded.getState().tick).toBe(sim.getState().tick)
     expect(loaded.getState().emu).toBe(sim.getState().emu)
     expect(loaded.getState().tiles).toHaveLength(sim.getState().tiles.length)
+    expect(loaded.getState().width).toBe(48)
+  })
+
+  it('loads a legacy 28x28 save and rejects a broken map cleanly', () => {
+    const legacy = new Simulation(1995, 28).snapshot()
+    const raw = JSON.parse(serializeState(legacy)) as { version: number; width?: number; height?: number }
+    raw.version = 1
+    delete raw.width
+    delete raw.height
+    const migrated = deserializeState(JSON.stringify(raw))
+    expect(migrated.width).toBe(28)
+    expect(migrated.tiles).toHaveLength(28 * 28)
+    expect(() => deserializeState(JSON.stringify({ version: 1, tiles: [{ x: 0 }], agents: [], buildings: [] }))).toThrow()
   })
 })
 

@@ -28,13 +28,13 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   top: 12px;
   left: 12px;
   right: 12px;
-  min-height: 58px;
+  min-height: 68px;
   border-radius: 18px;
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  z-index: 5;
+  z-index: 8;
 }
 
 .brand { display: flex; align-items: center; gap: 8px; min-width: 150px; }
@@ -50,11 +50,16 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 
 .pill {
   display: flex; align-items: center; gap: 6px;
-  padding: 5px 9px; border-radius: 999px;
+  padding: 4px 8px; border-radius: 14px;
   background: rgba(255, 255, 255, 0.05);
-  min-width: 64px;
+  min-width: 78px;
 }
-.pill b { font-variant-numeric: tabular-nums; }
+.pill b { font-variant-numeric: tabular-nums; font-size: 14px; }
+.pill-copy { display: flex; flex-direction: column; line-height: 1.05; }
+.pill-copy small { color: var(--muted); font-size: 10px; }
+.pill em { font-style: normal; font-size: 11px; color: var(--muted); min-width: 22px; }
+.pill em.up { color: #9ddea0; }
+.pill em.down { color: #e0a090; }
 
 .ico { width: 14px; height: 14px; display: inline-block; border-radius: 50%; }
 .ico.leaf { background: #7dbe62; clip-path: polygon(50% 0, 100% 70%, 50% 100%, 0 70%); border-radius: 0; }
@@ -63,15 +68,20 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .ico.coin { background: var(--gold); }
 .ico.trust { background: #d48ad8; }
 
-.portrait {
-  width: 38px; height: 38px; border-radius: 50%;
-  border: 2px solid transparent; padding: 0; background: #1a3328; cursor: pointer;
+.agent-chip {
+  display: flex; align-items: center; gap: 5px;
+  border: 1px solid transparent; background: rgba(255,255,255,0.04);
+  color: var(--text); border-radius: 14px; padding: 2px 6px 2px 2px; cursor: pointer;
 }
-.portrait span { display: block; width: 100%; height: 100%; border-radius: 50%; }
-.portrait.scout span { background: radial-gradient(circle at 50% 35%, #e2b48a 0 28%, #3f7a48 29% 100%); }
-.portrait.builder span { background: radial-gradient(circle at 50% 35%, #e2b48a 0 28%, #c4783a 29% 100%); }
-.portrait.envoy span { background: radial-gradient(circle at 50% 35%, #e2b48a 0 28%, #3d6f8a 29% 100%); }
-.portrait.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(224, 177, 90, 0.25); }
+.agent-chip.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(224, 177, 90, 0.25); }
+.portrait { width: 40px; height: 40px; border-radius: 50%; overflow: hidden; display: block; }
+.portrait svg { width: 100%; height: 100%; display: block; }
+.agent-copy { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.1; }
+.agent-copy strong { font-size: 12px; }
+.agent-copy small { color: var(--muted); font-size: 10px; display: flex; align-items: center; gap: 4px; }
+.agent-copy i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.agent-copy i.idle { background: #8fbf62; }
+.agent-copy i.busy { background: #e0b15a; }
 
 .speed-row button, .tool-rail button, .build-bar button, .side-card button, .settings button, .action-card button, .modal-card button, .lang {
   background: rgba(255, 255, 255, 0.06);
@@ -93,27 +103,32 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   transform: translateY(-50%);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   padding: 8px;
   border-radius: 18px;
   z-index: 5;
 }
-.tool-rail button { width: 40px; height: 40px; font-size: 18px; }
+.tool-rail button {
+  width: 68px; min-height: 48px; font-size: 16px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+}
+.tool-rail small { font-size: 10px; color: var(--muted); }
 
 .build-bar {
   position: absolute;
-  left: 68px;
+  left: 92px;
   bottom: 16px;
   display: flex;
   gap: 6px;
-  align-items: center;
+  align-items: stretch;
   padding: 8px;
   border-radius: 14px;
   z-index: 5;
   flex-wrap: wrap;
-  max-width: min(720px, calc(100% - 90px));
+  max-width: min(860px, calc(100% - 420px));
 }
-.build-bar small { color: var(--muted); }
+.build-bar button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 148px; text-align: left; }
+.build-bar span, .build-bar small, .build-hint { color: var(--muted); font-size: 11px; }
 
 .mission-card, .side-card, .alert-card, .action-card, .popover, .toast, .boot-card {
   position: absolute;
@@ -122,28 +137,54 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   padding: 12px 14px;
 }
 
-.mission-card { top: 84px; right: 12px; width: min(280px, calc(100% - 24px)); }
-.mission-card h2, .side-card h3, .modal-card h2 { margin: 0 0 6px; font-size: 15px; }
-.mission-card p, .side-card p, .modal-card p { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
-.mission-card ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.mission-card { top: 98px; right: 12px; width: min(300px, calc(100% - 24px)); z-index: 6; }
+.mission-card h2, .agent-card h3, .tile-card h3, .guide-card h2, .modal-card h2, .briefing-card h2 { margin: 0 0 6px; font-size: 15px; }
+.mission-card p, .agent-card p, .tile-card p, .guide-card p, .modal-card p { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
 .mission-card .done, .done { color: var(--leaf); }
-.or { text-align: center; }
-
-.side-card {
-  right: 12px;
-  bottom: 16px;
-  width: min(300px, calc(100% - 24px));
-  max-height: 42vh;
-  overflow: auto;
+.mission-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.brief-reopen, .guide-card button, .agent-card button, .tile-card button {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px 8px;
+  cursor: pointer;
 }
+.mission-bar { margin: 6px 0; }
+.mission-bar-label { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.mission-bar.done .mission-bar-label { color: var(--leaf); }
+
+.guide-card {
+  position: absolute;
+  left: 92px;
+  top: 98px;
+  width: min(280px, calc(100% - 120px));
+  z-index: 6;
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+.guide-card ol { margin: 0; padding-left: 18px; }
+.guide-card li { margin: 6px 0; }
+.guide-card li button { width: 100%; text-align: left; }
+.guide-card.collapsed { width: auto; }
+
+.agent-card, .tile-card {
+  position: absolute;
+  z-index: 6;
+  border-radius: 16px;
+  padding: 12px 14px;
+  width: min(280px, calc(100% - 24px));
+}
+.agent-card { right: 12px; bottom: 16px; }
+.tile-card { right: 304px; bottom: 16px; }
 .muted { color: var(--muted); }
 .bar { height: 7px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin: 6px 0; }
 .bar span { display: block; height: 100%; background: linear-gradient(90deg, #7dbe62, #e0b15a); }
 
-.alert-card { left: 68px; top: 84px; max-width: min(360px, calc(100% - 90px)); font-size: 13px; }
+.alert-card { left: 92px; top: 98px; max-width: min(360px, calc(100% - 120px)); font-size: 13px; }
 .action-card { left: 50%; bottom: 78px; transform: translateX(-50%); display: flex; gap: 6px; }
 
-.popover { top: 78px; right: 12px; width: 240px; display: flex; flex-direction: column; gap: 6px; }
+.popover { top: 98px; left: 92px; right: auto; width: 280px; display: flex; flex-direction: column; gap: 6px; z-index: 9; }
 .audio label { display: grid; grid-template-columns: 1fr auto; gap: 4px; font-size: 12px; }
 .audio input[type="range"] { grid-column: 1 / -1; }
 
@@ -161,15 +202,60 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .choice span { color: var(--muted); font-size: 12px; }
 
 .toast { left: 50%; bottom: 18px; transform: translateX(-50%); }
+.briefing-modal { background: rgba(4, 16, 18, 0.42); }
+.briefing-card {
+  width: min(520px, 100%);
+  border-radius: 22px;
+  padding: 22px 24px;
+  background: rgba(8, 32, 34, 0.82);
+  border: 1px solid rgba(180, 220, 200, 0.22);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(12px);
+}
+.briefing-card .kicker { margin: 0 0 4px; color: #e0b15a; letter-spacing: 0.08em; text-transform: uppercase; font-size: 11px; }
+.briefing-card h2 { font-size: 26px; }
+.briefing-card p { color: #e7efe0; line-height: 1.45; }
+.briefing-card .goal { color: #f3efe2; font-weight: 700; }
+.briefing-actions { display: flex; gap: 8px; margin-top: 12px; }
+.briefing-actions .primary { background: rgba(224, 177, 90, 0.28); border-color: rgba(224, 177, 90, 0.7); }
+.briefing-card button {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.minimap {
+  position: absolute;
+  left: 12px;
+  bottom: 16px;
+  z-index: 6;
+  border-radius: 16px;
+  padding: 8px;
+  width: 164px;
+}
+.minimap.collapsed { width: auto; padding: 6px; }
+.minimap canvas { display: block; width: 148px; height: 148px; border-radius: 10px; cursor: pointer; margin-top: 6px; }
+.minimap-toggle { width: 100%; }
+.size-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+.size-row button.on { background: rgba(224, 177, 90, 0.22); border-color: rgba(224, 177, 90, 0.55); }
 .boot-card { left: 50%; top: 50%; transform: translate(-50%, -50%); }
 
 @media (max-width: 860px) {
   .top-bar { flex-wrap: wrap; }
   .brand { min-width: 0; }
   .mission-card { top: auto; bottom: 168px; right: 8px; width: min(240px, calc(100% - 70px)); }
-  .side-card { left: 60px; right: 8px; width: auto; max-height: 28vh; }
+  .agent-card, .tile-card { left: 88px; right: 8px; width: auto; }
+  .tile-card { bottom: 168px; }
   .tool-rail { top: auto; bottom: 16px; transform: none; }
+  .tool-rail button { width: 52px; }
+  .guide-card { left: 12px; top: 132px; }
   .alert-card { top: 128px; }
   .popover { left: 12px; right: 12px; width: auto; top: 132px; }
   .resource-row { justify-content: flex-start; }
+  .agent-copy { display: none; }
+  .minimap { left: auto; right: 8px; bottom: 150px; }
+  .build-bar { left: 72px; max-width: calc(100% - 84px); }
 }

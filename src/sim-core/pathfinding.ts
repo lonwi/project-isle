@@ -1,4 +1,3 @@
-import { MAP_H, MAP_W } from './constants.ts'
 import type { AgentRole, Building, Tile, Vec2 } from './types.ts'
 
 const DIRS: Vec2[] = [
@@ -12,17 +11,27 @@ const DIRS: Vec2[] = [
   { x: -1, y: -1 },
 ]
 
-export function idx(x: number, y: number): number {
-  return y * MAP_W + x
+export function gridWidth(tiles: Tile[]): number {
+  if (tiles.length === 0) return 0
+  return tiles[tiles.length - 1].x + 1
 }
 
-export function inBounds(x: number, y: number): boolean {
-  return x >= 0 && y >= 0 && x < MAP_W && y < MAP_H
+export function gridHeight(tiles: Tile[]): number {
+  if (tiles.length === 0) return 0
+  return tiles[tiles.length - 1].y + 1
+}
+
+export function idx(x: number, y: number, width: number): number {
+  return y * width + x
+}
+
+export function inBounds(tiles: Tile[], x: number, y: number): boolean {
+  return x >= 0 && y >= 0 && x < gridWidth(tiles) && y < gridHeight(tiles)
 }
 
 export function tileAt(tiles: Tile[], x: number, y: number): Tile | undefined {
-  if (!inBounds(x, y)) return undefined
-  return tiles[idx(x, y)]
+  if (!inBounds(tiles, x, y)) return undefined
+  return tiles[idx(x, y, gridWidth(tiles))]
 }
 
 export function isLand(kind: Tile['kind']): boolean {
@@ -44,8 +53,8 @@ export function canWalk(
   if (!tile) return false
   if (tile.kind === 'ocean') return false
   if (tile.kind === 'river') return hasRoad(buildings, x, y)
-  if (tile.kind === 'jungle' && role !== 'scout') {
-    return tile.explored && hasRoad(buildings, x, y)
+  if (tile.kind === 'jungle' && role !== 'scout' && !tile.explored && !hasRoad(buildings, x, y)) {
+    return false
   }
   return true
 }
@@ -58,10 +67,7 @@ export function findPath(
   goal: Vec2,
 ): Vec2[] | null {
   if (start.x === goal.x && start.y === goal.y) return []
-  if (!canWalk(tiles, buildings, role, goal.x, goal.y) && !adjacentWalkable(tiles, buildings, role, goal)) {
-    // Allow targeting an unwalkable work tile if a neighbor is walkable; path to neighbor.
-  }
-
+  const width = gridWidth(tiles)
   const target = resolveGoal(tiles, buildings, role, start, goal)
   if (!target) return null
   if (start.x === target.x && start.y === target.y) return []
@@ -69,32 +75,39 @@ export function findPath(
   const open: { x: number; y: number; g: number; f: number }[] = []
   const came = new Map<number, number>()
   const gScore = new Map<number, number>()
-  const startI = idx(start.x, start.y)
+  const closed = new Set<number>()
+  const startI = idx(start.x, start.y, width)
   gScore.set(startI, 0)
   open.push({ x: start.x, y: start.y, g: 0, f: heuristic(start, target) })
 
   while (open.length > 0) {
-    open.sort((a, b) => a.f - b.f)
-    const current = open.shift()
+    let best = 0
+    for (let i = 1; i < open.length; i++) {
+      if (open[i].f < open[best].f) best = i
+    }
+    const current = open[best]
+    open[best] = open[open.length - 1]
+    open.pop()
     if (!current) break
+    const currentI = idx(current.x, current.y, width)
+    if (closed.has(currentI)) continue
+    closed.add(currentI)
     if (current.x === target.x && current.y === target.y) {
-      return reconstruct(came, idx(current.x, current.y), startI)
+      return reconstruct(came, currentI, startI, width)
     }
     for (const d of DIRS) {
       const nx = current.x + d.x
       const ny = current.y + d.y
       if (!canWalk(tiles, buildings, role, nx, ny)) continue
-      if (d.x !== 0 && d.y !== 0) {
-        if (!canWalk(tiles, buildings, role, current.x + d.x, current.y)) continue
-        if (!canWalk(tiles, buildings, role, current.x, current.y + d.y)) continue
-      }
       const step = d.x !== 0 && d.y !== 0 ? 1.4 : 1
       const roadBonus = hasRoad(buildings, nx, ny) ? 0.7 : 1
-      const tentative = current.g + step * roadBonus
-      const ni = idx(nx, ny)
+      const jungleCost = tileAt(tiles, nx, ny)?.kind === 'jungle' ? 1.25 : 1
+      const tentative = current.g + step * roadBonus * jungleCost
+      const ni = idx(nx, ny, width)
+      if (closed.has(ni)) continue
       const prev = gScore.get(ni)
       if (prev !== undefined && tentative >= prev) continue
-      came.set(ni, idx(current.x, current.y))
+      came.set(ni, currentI)
       gScore.set(ni, tentative)
       open.push({ x: nx, y: ny, g: tentative, f: tentative + heuristic({ x: nx, y: ny }, target) })
     }
@@ -108,29 +121,17 @@ function heuristic(a: Vec2, b: Vec2): number {
   return Math.max(dx, dy) + Math.min(dx, dy) * 0.4
 }
 
-function reconstruct(came: Map<number, number>, end: number, start: number): Vec2[] {
+function reconstruct(came: Map<number, number>, end: number, start: number, width: number): Vec2[] {
   const path: Vec2[] = []
   let cur = end
   while (cur !== start) {
-    path.push({ x: cur % MAP_W, y: Math.floor(cur / MAP_W) })
+    path.push({ x: cur % width, y: Math.floor(cur / width) })
     const prev = came.get(cur)
-    if (prev === undefined) break
+    if (prev === undefined) return []
     cur = prev
   }
   path.reverse()
   return path
-}
-
-function adjacentWalkable(
-  tiles: Tile[],
-  buildings: Building[],
-  role: AgentRole,
-  goal: Vec2,
-): boolean {
-  for (const d of DIRS) {
-    if (canWalk(tiles, buildings, role, goal.x + d.x, goal.y + d.y)) return true
-  }
-  return canWalk(tiles, buildings, role, goal.x, goal.y)
 }
 
 function resolveGoal(
