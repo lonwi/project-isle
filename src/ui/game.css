@@ -1,0 +1,175 @@
+:root {
+  color-scheme: dark;
+  --glass: rgba(10, 24, 20, 0.72);
+  --line: rgba(214, 232, 196, 0.16);
+  --text: #f3efe2;
+  --muted: #c5d2bc;
+  --gold: #e0b15a;
+  --leaf: #8fbf62;
+  font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0b2a32; color: var(--text); }
+
+.game-shell { position: relative; width: 100%; height: 100%; }
+.game-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.game-canvas:active { cursor: grabbing; }
+
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(10px);
+}
+
+.top-bar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  min-height: 58px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  z-index: 5;
+}
+
+.brand { display: flex; align-items: center; gap: 8px; min-width: 150px; }
+.brand strong { display: block; font-size: 15px; letter-spacing: 0.02em; }
+.brand small { color: var(--muted); font-size: 11px; }
+.brand-mark {
+  width: 28px; height: 28px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #d8f0a8, #3f8a48 55%, #1d4a2c);
+}
+
+.resource-row, .speed-row, .agent-row, .priority-row { display: flex; align-items: center; gap: 6px; }
+.resource-row { flex: 1; justify-content: center; flex-wrap: wrap; }
+
+.pill {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 9px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  min-width: 64px;
+}
+.pill b { font-variant-numeric: tabular-nums; }
+
+.ico { width: 14px; height: 14px; display: inline-block; border-radius: 50%; }
+.ico.leaf { background: #7dbe62; clip-path: polygon(50% 0, 100% 70%, 50% 100%, 0 70%); border-radius: 0; }
+.ico.wood { background: #c4923a; border-radius: 3px; }
+.ico.drop { background: #4ec4d4; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.ico.coin { background: var(--gold); }
+.ico.trust { background: #d48ad8; }
+
+.portrait {
+  width: 38px; height: 38px; border-radius: 50%;
+  border: 2px solid transparent; padding: 0; background: #1a3328; cursor: pointer;
+}
+.portrait span { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.portrait.scout span { background: radial-gradient(circle at 50% 35%, #e2b48a 0 28%, #3f7a48 29% 100%); }
+.portrait.builder span { background: radial-gradient(circle at 50% 35%, #e2b48a 0 28%, #c4783a 29% 100%); }
+.portrait.envoy span { background: radial-gradient(circle at 50% 35%, #e2b48a 0 28%, #3d6f8a 29% 100%); }
+.portrait.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(224, 177, 90, 0.25); }
+
+.speed-row button, .tool-rail button, .build-bar button, .side-card button, .settings button, .action-card button, .modal-card button, .lang {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.speed-row button.on, .tool-rail button.on, .build-bar button.on, .priority-row button.on {
+  background: rgba(224, 177, 90, 0.22);
+  border-color: rgba(224, 177, 90, 0.55);
+}
+
+.tool-rail {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 18px;
+  z-index: 5;
+}
+.tool-rail button { width: 40px; height: 40px; font-size: 18px; }
+
+.build-bar {
+  position: absolute;
+  left: 68px;
+  bottom: 16px;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 14px;
+  z-index: 5;
+  flex-wrap: wrap;
+  max-width: min(720px, calc(100% - 90px));
+}
+.build-bar small { color: var(--muted); }
+
+.mission-card, .side-card, .alert-card, .action-card, .popover, .toast, .boot-card {
+  position: absolute;
+  z-index: 6;
+  border-radius: 16px;
+  padding: 12px 14px;
+}
+
+.mission-card { top: 84px; right: 12px; width: min(280px, calc(100% - 24px)); }
+.mission-card h2, .side-card h3, .modal-card h2 { margin: 0 0 6px; font-size: 15px; }
+.mission-card p, .side-card p, .modal-card p { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
+.mission-card ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.mission-card .done, .done { color: var(--leaf); }
+.or { text-align: center; }
+
+.side-card {
+  right: 12px;
+  bottom: 16px;
+  width: min(300px, calc(100% - 24px));
+  max-height: 42vh;
+  overflow: auto;
+}
+.muted { color: var(--muted); }
+.bar { height: 7px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin: 6px 0; }
+.bar span { display: block; height: 100%; background: linear-gradient(90deg, #7dbe62, #e0b15a); }
+
+.alert-card { left: 68px; top: 84px; max-width: min(360px, calc(100% - 90px)); font-size: 13px; }
+.action-card { left: 50%; bottom: 78px; transform: translateX(-50%); display: flex; gap: 6px; }
+
+.popover { top: 78px; right: 12px; width: 240px; display: flex; flex-direction: column; gap: 6px; }
+.audio label { display: grid; grid-template-columns: 1fr auto; gap: 4px; font-size: 12px; }
+.audio input[type="range"] { grid-column: 1 / -1; }
+
+.modal {
+  position: absolute; inset: 0; background: rgba(4, 12, 10, 0.45);
+  display: grid; place-items: center; z-index: 10; padding: 16px;
+}
+.modal-card {
+  width: min(460px, 100%);
+  background: rgba(8, 20, 16, 0.94);
+  color: var(--text);
+}
+.modal-card p { color: #e7efe0; }
+.choice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; margin-top: 8px; text-align: left; }
+.choice span { color: var(--muted); font-size: 12px; }
+
+.toast { left: 50%; bottom: 18px; transform: translateX(-50%); }
+.boot-card { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+
+@media (max-width: 860px) {
+  .top-bar { flex-wrap: wrap; }
+  .brand { min-width: 0; }
+  .mission-card { top: auto; bottom: 168px; right: 8px; width: min(240px, calc(100% - 70px)); }
+  .side-card { left: 60px; right: 8px; width: auto; max-height: 28vh; }
+  .tool-rail { top: auto; bottom: 16px; transform: none; }
+  .alert-card { top: 128px; }
+  .popover { left: 12px; right: 12px; width: auto; top: 132px; }
+  .resource-row { justify-content: flex-start; }
+}
