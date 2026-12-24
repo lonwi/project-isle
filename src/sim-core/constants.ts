@@ -5,8 +5,15 @@ export const MAP_H = GAME_CONFIG.mapHeight
 export const TICK_MS = GAME_CONFIG.tickMs
 export const CYCLE_TICKS = GAME_CONFIG.cycleTicks
 export const MAX_QUEUE = GAME_CONFIG.maxQueue
-export const SAVE_VERSION = 2
+export const SAVE_VERSION = 3
+export const PREVIOUS_SAVE_VERSION = 2
 export const LEGACY_SAVE_VERSION = 1
+export const TERRAIN_CHUNK = 16
+export const MAX_STAFF = 10
+export const MIN_STAFF = 1
+export const HIRE_COST = 40
+export const LABOR_POP = 140
+export const TRAIN_GAIN = 8
 
 export const START = {
   emu: 360,
@@ -15,6 +22,9 @@ export const START = {
   biodiversity: 72,
   trust: 58,
   worldOpinion: 74,
+  population: 124,
+  happiness: 58,
+  efficiency: 52,
 } as const
 
 export const UPKEEP = {
@@ -27,6 +37,10 @@ export const UPKEEP = {
   ranger_station: 4,
   road: 0,
   village: 0,
+  sawmill: 3,
+  warehouse: 2,
+  coal_mine: 4,
+  gold_mine: 5,
 } as const
 
 export const BUILD_COST = {
@@ -34,6 +48,10 @@ export const BUILD_COST = {
   eco_lodge: { emu: 120, timber: 10 },
   ranger_station: { emu: 90, timber: 6 },
   road: { emu: 15, timber: 2 },
+  sawmill: { emu: 110, timber: 12 },
+  warehouse: { emu: 90, timber: 10 },
+  coal_mine: { emu: 130, timber: 8 },
+  gold_mine: { emu: 150, timber: 8 },
 } as const
 
 export const TASK_TICKS = {
@@ -50,3 +68,12 @@ export const TASK_TICKS = {
 } as const
 
 export const MOVE_TICKS = 1
+
+export const EXPORT_PRICE = {
+  timber: 3,
+  planks: 6,
+  coal: 4,
+  iron: 5,
+  gold: 12,
+  oil: 8,
+} as const

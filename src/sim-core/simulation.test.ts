@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { CYCLE_TICKS } from './constants.ts'
+import { CYCLE_TICKS, LABOR_POP, MAX_STAFF } from './constants.ts'
+import { terrainChunkGrid } from './chunks.ts'
+import { findPath } from './pathfinding.ts'
 import { deserializeState, serializeState } from './save.ts'
 import { Simulation } from './simulation.ts'
 import type { BuildingKind, Tile } from './types.ts'
@@ -14,14 +16,22 @@ function runCycles(sim: Simulation, n: number): void {
 }
 
 function findBuildTile(sim: Simulation, kind: BuildingKind): Tile {
-  const tiles = sim.eligibleBuildTiles(kind).filter((t) => t.reachable)
   const state = sim.getState()
-  const tile = state.tiles.find((t) => t.x === tiles[0]?.x && t.y === tiles[0]?.y)
+  const tiles = sim.eligibleBuildTiles(kind).filter((t) => t.reachable)
+  const ranked = [...tiles].sort((a, b) => nearbyTimber(state, b.x, b.y) - nearbyTimber(state, a.x, a.y))
+  const pick = kind === 'logging_camp' ? ranked.find((t) => nearbyTimber(state, t.x, t.y) > 0) ?? ranked[0] : ranked[0]
+  const tile = state.tiles.find((t) => t.x === pick?.x && t.y === pick?.y)
   if (!tile) throw new Error(`no build tile for ${kind}`)
   return tile
 }
 
-function finishAgent(sim: Simulation, agentId: string, limit = 1600): void {
+function nearbyTimber(state: ReturnType<Simulation['getState']>, x: number, y: number): number {
+  return state.tiles
+    .filter((tile) => Math.max(Math.abs(tile.x - x), Math.abs(tile.y - y)) <= 3)
+    .reduce((sum, tile) => sum + tile.timber, 0)
+}
+
+function finishAgent(sim: Simulation, agentId: string, limit = 2400): void {
   for (let i = 0; i < limit; i++) {
     const agent = sim.getState().agents.find((a) => a.id === agentId)
     if (!agent || agent.tasks.length === 0) return
@@ -63,37 +73,45 @@ describe('sim-core', () => {
     expect(a.getState().emu).toBeGreaterThan(0)
     expect(a.getState().tiles.some((t) => t.timber > 0)).toBe(true)
     expect(a.getState().tiles.some((t) => t.hiddenSite === 'sanctuary')).toBe(true)
-    expect(a.getState().width).toBe(48)
-    expect(a.getState().tiles).toHaveLength(48 * 48)
+    expect(a.getState().width).toBe(96)
+    expect(a.getState().tiles).toHaveLength(96 * 96)
+    expect(a.getState().tiles.every((tile) => tile.explored)).toBe(true)
   })
 
-  it('generates a connected organic island with villages and a distant sanctuary', () => {
+  it('generates a 96×96 island and 16×16 chunk metadata', () => {
     const started = performance.now()
-    const sim = new Simulation(1995, 48)
+    const sim = new Simulation(1995, 96)
     const elapsed = performance.now() - started
     const state = sim.getState()
     const land = state.tiles.filter((t) => t.kind !== 'ocean')
     const ocean = state.tiles.filter((t) => t.kind === 'ocean')
-    expect(land.length).toBeGreaterThan(400)
-    expect(ocean.length).toBeGreaterThan(200)
+    expect(land.length).toBeGreaterThan(1200)
+    expect(ocean.length).toBeGreaterThan(400)
     expect(state.tiles.some((t) => t.kind === 'river')).toBe(true)
     expect(state.tiles.some((t) => t.kind === 'sand')).toBe(true)
     expect(state.tiles.some((t) => t.kind === 'jungle')).toBe(true)
+    expect(state.tiles.some((t) => t.deposit === 'coal' || t.deposit === 'gold')).toBe(true)
     expect(state.buildings.filter((b) => b.kind === 'village').length).toBeGreaterThanOrEqual(2)
     expect(landConnected(sim)).toBe(true)
     const hq = state.buildings.find((b) => b.kind === 'hq')!
     const sanctuary = state.tiles.find((t) => t.hiddenSite === 'sanctuary')!
     expect(Math.hypot(sanctuary.x - hq.x, sanctuary.y - hq.y)).toBeGreaterThan(10)
-    expect(elapsed).toBeLessThan(250)
+    expect(sanctuary.discovered).toBe(false)
+    const grid = terrainChunkGrid(state.width, state.height)
+    expect(grid.chunk).toBe(16)
+    expect(grid.cols).toBe(6)
+    expect(grid.rows).toBe(6)
+    expect(elapsed).toBeLessThan(800)
   })
 
-  it('supports small and large island sizes', () => {
-    expect(new Simulation(7, 32).getState().tiles).toHaveLength(32 * 32)
-    const large = new Simulation(7, 64)
-    expect(large.getState().width).toBe(64)
+  it('supports 48 and 128 island presets', () => {
+    expect(new Simulation(7, 48).getState().tiles).toHaveLength(48 * 48)
+    const large = new Simulation(7, 128)
+    expect(large.getState().width).toBe(128)
+    expect(terrainChunkGrid(128, 128).cols).toBe(8)
     const t0 = performance.now()
     for (let i = 0; i < 40; i++) large.tick()
-    expect(performance.now() - t0).toBeLessThan(400)
+    expect(performance.now() - t0).toBeLessThan(800)
   })
 
   it('does not advance ticks or agent work while paused', () => {
@@ -125,18 +143,120 @@ describe('sim-core', () => {
     expect(sim.getState().agents.find((a) => a.id === scout.id)?.tasks).toHaveLength(3)
   })
 
-  it('completes queued scout tasks in order and reveals jungle', () => {
+  it('reveals hidden discoveries without fog of war', () => {
     const sim = new Simulation(1995)
     sim.setSpeed(1)
     const scout = sim.getState().agents.find((a) => a.role === 'scout')!
-    const jungle = sim.getState().tiles.filter((t) => t.kind === 'jungle' && !t.explored).slice(0, 2)
-    expect(sim.dispatch({ agentId: scout.id, kind: 'explore', x: jungle[0].x, y: jungle[0].y }).ok).toBe(true)
-    expect(sim.dispatch({ agentId: scout.id, kind: 'explore', x: jungle[1].x, y: jungle[1].y }).ok).toBe(true)
+    const site = sim.getState().tiles.find((t) => t.hiddenSite === 'orchids')!
+    expect(sim.getState().tiles.every((tile) => tile.explored)).toBe(true)
+    expect(site.discovered).toBe(false)
+    expect(sim.dispatch({ agentId: scout.id, kind: 'explore', x: site.x, y: site.y }).ok).toBe(true)
     finishAgent(sim, scout.id)
-    const after = sim.getState()
-    expect(after.agents.find((a) => a.id === scout.id)?.tasks).toHaveLength(0)
-    expect(after.tiles.find((t) => t.x === jungle[0].x && t.y === jungle[0].y)?.explored).toBe(true)
-    expect(after.tiles.find((t) => t.x === jungle[1].x && t.y === jungle[1].y)?.explored).toBe(true)
+    const after = sim.getState().tiles.find((t) => t.x === site.x && t.y === site.y)!
+    expect(after.discovered).toBe(true)
+    expect(sim.getState().discoveries).toContain('orchids')
+  })
+
+  it('lets agents enter a logging clearing and still reforest it', () => {
+    const sim = new Simulation(1995)
+    const builder = sim.getState().agents.find((a) => a.role === 'builder')!
+    const scout = sim.getState().agents.find((a) => a.role === 'scout')!
+    const clearing = sim.getState().tiles.find((t) => t.kind === 'clearing')!
+    expect(findPath(sim.getState().tiles, sim.getState().buildings, builder.role, builder, clearing)).not.toBeNull()
+    expect(sim.inspectMove(builder.id, clearing.x, clearing.y)).toBeNull()
+    expect(sim.dispatch({ agentId: scout.id, kind: 'reforest', x: clearing.x, y: clearing.y }).ok).toBe(true)
+    const envoy = sim.getState().agents.find((a) => a.role === 'envoy')!
+    const deep = sim.getState().tiles.find((tile) => {
+      if (tile.kind !== 'jungle') return false
+      return sim.inspectMove(envoy.id, tile.x, tile.y) === 'err.jungle_needs_explore'
+    })
+    expect(deep).toBeTruthy()
+  })
+
+  it('unlocks unskilled labor only at village population 140', () => {
+    const sim = new Simulation(1995)
+    expect(sim.getState().village.population).toBeLessThan(LABOR_POP)
+    expect(sim.getState().village.unskilledLabor).toBe(0)
+    sim.getState().village.population = 120
+    runCycles(sim, 1)
+    expect(sim.getState().village.population).toBeLessThan(LABOR_POP)
+    expect(sim.getState().village.unskilledLabor).toBe(0)
+    sim.getState().village.population = 140
+    sim.getState().village.food = 90
+    runCycles(sim, 1)
+    expect(sim.getState().village.population).toBeGreaterThanOrEqual(LABOR_POP)
+    expect(sim.getState().village.unskilledLabor).toBeGreaterThan(0)
+  })
+
+  it('runs sawmill and warehouse internal versus export flows', () => {
+    const sim = new Simulation(1995)
+    sim.setSpeed(1)
+    const builder = sim.getState().agents.find((a) => a.role === 'builder')!
+    const millSite = findBuildTile(sim, 'sawmill')
+    expect(
+      sim.dispatch({
+        agentId: builder.id,
+        kind: 'build',
+        x: millSite.x,
+        y: millSite.y,
+        buildingKind: 'sawmill',
+      }).ok,
+    ).toBe(true)
+    finishAgent(sim, builder.id)
+    sim.getState().timber = 40
+    const mill = sim.getState().buildings.find((b) => b.kind === 'sawmill')!
+    sim.setWarehouseMode(mill.id, 'internal')
+    runCycles(sim, 1)
+    expect(sim.getState().stock.planks).toBeGreaterThan(0)
+    const planks = sim.getState().stock.planks
+    sim.setWarehouseMode(mill.id, 'export')
+    const emuBefore = sim.getState().emu
+    runCycles(sim, 1)
+    expect(sim.getState().stock.planks).toBe(planks)
+    expect(sim.getState().lastCycle.exportIncome).toBeGreaterThan(0)
+    expect(sim.getState().emu).toBeGreaterThan(emuBefore - 30)
+
+    const warehouseSite = findBuildTile(sim, 'warehouse')
+    sim.dispatch({
+      agentId: builder.id,
+      kind: 'build',
+      x: warehouseSite.x,
+      y: warehouseSite.y,
+      buildingKind: 'warehouse',
+    })
+    finishAgent(sim, builder.id)
+    const warehouse = sim.getState().buildings.find((b) => b.kind === 'warehouse')!
+    sim.getState().timber = 30
+    sim.setWarehouseMode(warehouse.id, 'internal')
+    const timberInternal = sim.getState().timber
+    runCycles(sim, 1)
+    expect(sim.getState().timber).toBeGreaterThan(timberInternal - 12)
+    sim.setWarehouseMode(warehouse.id, 'export')
+    sim.getState().timber = 30
+    runCycles(sim, 1)
+    expect(sim.getState().lastCycle.exportIncome).toBeGreaterThan(0)
+  })
+
+  it('enforces Agent HQ hire and training limits', () => {
+    const sim = new Simulation(1995)
+    expect(sim.getState().roster).toHaveLength(10)
+    expect(sim.hireAgent('dee-jarvis').ok).toBe(true)
+    expect(sim.getState().agents).toHaveLength(4)
+    expect(sim.hireAgent('dee-jarvis').ok).toBe(false)
+    const hq = sim.getState().buildings.find((b) => b.kind === 'hq')!
+    const trainee = sim.getState().agents.find((a) => a.id === 'scout-1')!
+    expect(trainee.x).toBe(hq.x)
+    const before = trainee.skills.exploration ?? 0
+    expect(sim.trainAgent('scout-1').ok).toBe(true)
+    expect(sim.getState().agents.find((a) => a.id === 'scout-1')!.skills.exploration).toBeGreaterThan(before)
+    const hired = ['karen-krelin', 'marty-henson', 'emma-herby', 'ian-banwell', 'doug-hammer', 'iain-mcneil']
+    for (const id of hired) {
+      sim.getState().emu = 400
+      expect(sim.hireAgent(id).ok).toBe(true)
+    }
+    expect(sim.getState().agents).toHaveLength(MAX_STAFF)
+    sim.getState().emu = 400
+    expect(sim.hireAgent('karen-krelin').ok).toBe(false)
   })
 
   it('harvests finite timber, warns, then stops camp upkeep waste when depleted', () => {
@@ -175,7 +295,7 @@ describe('sim-core', () => {
     expect(sim.getState().emu).toBeGreaterThanOrEqual(emuBefore - 20)
   })
 
-  it('lets an eco-lodge earn EMU from nearby forest health and biodiversity', () => {
+  it('lets an eco-lodge earn budget from nearby forest health and biodiversity', () => {
     const sim = new Simulation(1995)
     sim.setSpeed(1)
     const builder = sim.getState().agents.find((a) => a.role === 'builder')!
@@ -279,18 +399,46 @@ describe('sim-core', () => {
     expect(loaded.getState().tick).toBe(sim.getState().tick)
     expect(loaded.getState().emu).toBe(sim.getState().emu)
     expect(loaded.getState().tiles).toHaveLength(sim.getState().tiles.length)
-    expect(loaded.getState().width).toBe(48)
+    expect(loaded.getState().width).toBe(96)
   })
 
-  it('loads a legacy 28x28 save and rejects a broken map cleanly', () => {
+  it('loads legacy v0.1 and v0.2 saves and rejects a broken map cleanly', () => {
     const legacy = new Simulation(1995, 28).snapshot()
-    const raw = JSON.parse(serializeState(legacy)) as { version: number; width?: number; height?: number }
+    const raw = JSON.parse(serializeState(legacy)) as {
+      version: number
+      width?: number
+      height?: number
+      village: { population?: number }
+      agents: { name?: string; skills?: unknown }[]
+      tiles: { biome?: string; explored: boolean }[]
+    }
     raw.version = 1
     delete raw.width
     delete raw.height
+    delete raw.village.population
+    for (const agent of raw.agents) {
+      delete agent.name
+      delete agent.skills
+    }
+    for (const tile of raw.tiles) {
+      delete tile.biome
+      tile.explored = false
+    }
     const migrated = deserializeState(JSON.stringify(raw))
     expect(migrated.width).toBe(28)
     expect(migrated.tiles).toHaveLength(28 * 28)
+    expect(migrated.version).toBe(3)
+    expect(migrated.village.population).toBeGreaterThan(0)
+    expect(migrated.agents[0].name).toBeTruthy()
+    expect(migrated.tiles.every((tile) => tile.explored)).toBe(true)
+
+    const v2 = new Simulation(1995, 48).snapshot()
+    const raw2 = JSON.parse(serializeState(v2)) as { version: number }
+    raw2.version = 2
+    const migrated2 = deserializeState(JSON.stringify(raw2))
+    expect(migrated2.version).toBe(3)
+    expect(migrated2.width).toBe(48)
+
     expect(() => deserializeState(JSON.stringify({ version: 1, tiles: [{ x: 0 }], agents: [], buildings: [] }))).toThrow()
   })
 })

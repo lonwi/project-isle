@@ -1,5 +1,6 @@
-import { LEGACY_SAVE_VERSION, SAVE_VERSION } from './constants.ts'
-import type { SimState } from './types.ts'
+import { LEGACY_SAVE_VERSION, PREVIOUS_SAVE_VERSION, SAVE_VERSION, START } from './constants.ts'
+import { startingRoster, wageFor } from './roster.ts'
+import type { Agent, AgentRole, Biome, Building, SimState, Tile, VillageStyle } from './types.ts'
 
 const MIN_MAP = 16
 
@@ -9,7 +10,11 @@ export function serializeState(state: SimState): string {
 
 export function deserializeState(raw: string): SimState {
   const parsed = JSON.parse(raw) as SimState
-  if (!parsed || (parsed.version !== SAVE_VERSION && parsed.version !== LEGACY_SAVE_VERSION)) {
+  const version = parsed?.version
+  if (
+    !parsed ||
+    (version !== SAVE_VERSION && version !== PREVIOUS_SAVE_VERSION && version !== LEGACY_SAVE_VERSION)
+  ) {
     throw new Error('save.bad_version')
   }
   if (!Array.isArray(parsed.tiles) || !Array.isArray(parsed.agents) || !Array.isArray(parsed.buildings)) {
@@ -35,11 +40,112 @@ export function migrateState(state: SimState): SimState {
     if (!tile || tile.x !== x || tile.y !== y || typeof tile.kind !== 'string') {
       throw new Error('save.bad_map')
     }
+    migrateTile(tile)
   }
+  for (const building of state.buildings) migrateBuilding(building)
+  for (const agent of state.agents) migrateAgent(agent)
+  if (!state.roster || state.roster.length === 0) {
+    state.roster = startingRoster().map((entry) => ({
+      ...entry,
+      hired: state.agents.some((agent) => agent.catalogId === entry.catalogId || agent.role === entry.role),
+    }))
+  }
+  state.village = {
+    food: state.village?.food ?? START.food,
+    foodNeed: state.village?.foodNeed ?? 5,
+    labor: state.village?.labor ?? 8,
+    laborUsed: state.village?.laborUsed ?? 0,
+    prosperity: state.village?.prosperity ?? 46,
+    trust: state.village?.trust ?? START.trust,
+    training: state.village?.training ?? 0,
+    happiness: state.village?.happiness ?? START.happiness,
+    population: state.village?.population ?? START.population,
+    unskilledLabor: state.village?.unskilledLabor ?? 0,
+    efficiency: state.village?.efficiency ?? START.efficiency,
+  }
+  state.stock = {
+    timber: state.stock?.timber ?? state.timber ?? START.timber,
+    planks: state.stock?.planks ?? 0,
+    coal: state.stock?.coal ?? 0,
+    iron: state.stock?.iron ?? 0,
+    gold: state.stock?.gold ?? 0,
+    oil: state.stock?.oil ?? 0,
+  }
+  state.lastCycle = {
+    income: state.lastCycle?.income ?? 0,
+    upkeep: state.lastCycle?.upkeep ?? 0,
+    timberHarvested: state.lastCycle?.timberHarvested ?? 0,
+    lodgeIncome: state.lastCycle?.lodgeIncome ?? 0,
+    grant: state.lastCycle?.grant ?? 0,
+    exportIncome: state.lastCycle?.exportIncome ?? 0,
+    sawmillPlanks: state.lastCycle?.sawmillPlanks ?? 0,
+    mineOutput: state.lastCycle?.mineOutput ?? 0,
+  }
+  if (!Array.isArray(state.discoveries)) state.discoveries = []
+  if (!Array.isArray(state.alerts)) state.alerts = []
   state.width = width
   state.height = height
   state.version = SAVE_VERSION
   return state
+}
+
+function migrateTile(tile: Tile): void {
+  tile.explored = true
+  tile.biome = tile.biome ?? biomeFromKind(tile)
+  tile.deposit = tile.deposit ?? (tile.timber > 0 ? 'timber' : null)
+  tile.depositAmount = tile.depositAmount ?? (tile.deposit === 'timber' ? tile.timber : 0)
+  tile.surveyed = tile.surveyed ?? false
+  tile.hiddenSite = tile.hiddenSite ?? null
+  tile.discovered = Boolean(tile.discovered)
+}
+
+function migrateBuilding(building: Building): void {
+  building.mode = building.mode ?? 'internal'
+  building.villageStyle = building.villageStyle ?? (building.kind === 'village' ? villageStyleFor(building.id) : null)
+  building.stallReason = building.stallReason ?? null
+}
+
+function migrateAgent(agent: Agent): void {
+  const role = (agent.role ?? 'scout') as AgentRole
+  agent.role = role
+  agent.catalogId = agent.catalogId ?? defaultCatalog(role)
+  agent.name = agent.name ?? defaultName(role)
+  agent.skills = agent.skills ?? defaultSkills(role)
+  agent.upkeep = agent.upkeep || wageFor(agent.skills)
+  agent.path = agent.path ?? []
+  agent.tasks = agent.tasks ?? []
+}
+
+function biomeFromKind(tile: Tile): Biome {
+  if (tile.kind === 'sand' || tile.kind === 'ocean') return 'beach'
+  if (tile.kind === 'rock' || tile.elevation >= 3) return 'montane'
+  if (tile.kind === 'jungle' || tile.kind === 'forest') return 'dipterocarp'
+  if (tile.kind === 'river') return 'mangrove'
+  return 'grass'
+}
+
+function villageStyleFor(id: string): VillageStyle {
+  if (id.endsWith('2')) return 'fish'
+  if (id.endsWith('3')) return 'farm'
+  return 'coastal'
+}
+
+function defaultCatalog(role: AgentRole): string {
+  if (role === 'builder') return 'bob-moon'
+  if (role === 'envoy') return 'billy-tell'
+  return 'rick-groves'
+}
+
+function defaultName(role: AgentRole): string {
+  if (role === 'builder') return 'Bob Moon'
+  if (role === 'envoy') return 'Billy Tell'
+  return 'Rick Groves'
+}
+
+function defaultSkills(role: AgentRole): Agent['skills'] {
+  if (role === 'builder') return { industrial: 50, construction: 50 }
+  if (role === 'envoy') return { negotiation: 50, localCulture: 50 }
+  return { exploration: 50, flora: 50 }
 }
 
 function inferSquareSize(tileCount: number): number {

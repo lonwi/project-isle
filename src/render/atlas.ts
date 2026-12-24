@@ -14,15 +14,31 @@ const canvases: HTMLCanvasElement[] = []
 
 export function bakeAtlas(): Atlas {
   return {
-    trees: [bakeCanopy(0), bakeCanopy(1), bakeCanopy(2), bakeCanopy(3), bakeCanopy(4), bakeCanopy(5)],
-    palms: [bakePalm(0), bakePalm(1), bakePalm(2)],
-    ferns: [bakeFern(0), bakeFern(1)],
+    trees: [
+      bakeCanopy(0),
+      bakeCanopy(1),
+      bakeCanopy(2),
+      bakeCanopy(3),
+      bakeCanopy(4),
+      bakeCanopy(5),
+      bakeCanopy(6),
+      bakeCanopy(7),
+    ],
+    palms: [bakePalm(0), bakePalm(1), bakePalm(2), bakePalm(3)],
+    ferns: [bakeFern(0), bakeFern(1), bakeFern(2)],
     buildings: {
       hq: bakeBuilding('hq'),
       village: bakeBuilding('village'),
+      village_coastal: bakeBuilding('village_coastal'),
+      village_farm: bakeBuilding('village_farm'),
+      village_fish: bakeBuilding('village_fish'),
       logging_camp: bakeBuilding('logging_camp'),
       eco_lodge: bakeBuilding('eco_lodge'),
       ranger_station: bakeBuilding('ranger_station'),
+      sawmill: bakeBuilding('sawmill'),
+      warehouse: bakeBuilding('warehouse'),
+      coal_mine: bakeBuilding('coal_mine'),
+      gold_mine: bakeBuilding('gold_mine'),
       road: bakeRoad(),
     },
     agents: {
@@ -55,7 +71,7 @@ function toTexture(canvas: HTMLCanvasElement): Texture {
 }
 
 function bakeCanopy(variant: number): Texture {
-  const { canvas, ctx } = makeCanvas(92, 78)
+  const { canvas, ctx } = makeCanvas(92, 92)
   const palettes = [
     ['#1f5a32', '#2f7a3c', '#4f9a48', '#8fbf62'],
     ['#245832', '#3a8640', '#67a84e', '#c6d878'],
@@ -63,32 +79,58 @@ function bakeCanopy(variant: number): Texture {
     ['#2a6230', '#3f8a3a', '#78b050', '#e7d27a'],
     ['#184828', '#2a6840', '#3f8f55', '#9fd07a'],
     ['#214f2c', '#34743a', '#5c9a46', '#8fbf62'],
+    ['#1a4a38', '#2d6a4a', '#4f8f62', '#b7d48a'],
+    ['#2a4a28', '#3d6a34', '#6a8a48', '#c4b46a'],
   ]
   const colors = palettes[variant % palettes.length]
-  ctx.fillStyle = 'rgba(18, 28, 14, 0.28)'
+  const lean = (variant % 3) - 1
+  ctx.fillStyle = 'rgba(18, 28, 14, 0.32)'
   ctx.beginPath()
-  ctx.ellipse(50, 68, 28, 8, 0.15, 0, Math.PI * 2)
+  ctx.ellipse(48, 84, 26, 7, 0.1, 0, Math.PI * 2)
   ctx.fill()
 
-  for (let i = 0; i < 16; i++) {
-    const px = 18 + ((i * 17 + variant * 9) % 58)
-    const py = 16 + ((i * 13 + variant * 5) % 36)
-    const rx = 8 + ((i + variant) % 5) * 2.2
-    const ry = 5 + ((i * 3 + variant) % 4) * 1.6
-    ctx.fillStyle = colors[i % colors.length]
-    ctx.beginPath()
-    ctx.ellipse(px, py, rx, ry, ((i % 5) - 2) * 0.25, 0, Math.PI * 2)
-    ctx.fill()
-  }
-  ctx.fillStyle = 'rgba(232, 244, 176, 0.28)'
+  ctx.strokeStyle = variant % 2 === 0 ? '#6a4528' : '#7a5230'
+  ctx.lineWidth = 5 + (variant % 3)
+  ctx.lineCap = 'round'
   ctx.beginPath()
-  ctx.ellipse(36, 26, 10, 6, -0.5, 0, Math.PI * 2)
-  ctx.fill()
-  if (variant === 2 || variant === 5) {
-    ctx.fillStyle = variant === 2 ? '#e7a0b8' : '#f0d27a'
-    for (let i = 0; i < 5; i++) {
+  ctx.moveTo(46, 82)
+  ctx.quadraticCurveTo(46 + lean * 4, 62, 48 + lean * 3, 48)
+  ctx.stroke()
+  ctx.strokeStyle = '#8a6238'
+  ctx.lineWidth = 2
+  ctx.beginPath()
+  ctx.moveTo(48, 58)
+  ctx.lineTo(36 + variant, 50)
+  ctx.moveTo(48, 56)
+  ctx.lineTo(60 - variant, 48)
+  ctx.stroke()
+
+  const crowns = [
+    { x: 34 + lean * 2, y: 36, s: 1 },
+    { x: 54 - lean, y: 30 + (variant % 3), s: 0.86 },
+    { x: 46, y: 44, s: 0.72 },
+  ]
+  for (const crown of crowns) {
+    for (let i = 0; i < 7; i++) {
+      const px = crown.x + Math.cos(i * 1.4 + variant) * (6 + (i % 3) * 3) * crown.s
+      const py = crown.y + Math.sin(i * 1.1 + variant) * (4 + (i % 2) * 2) * crown.s
+      const rx = (8 + ((i + variant) % 3) * 2.2) * crown.s
+      const ry = (5.5 + ((i + variant) % 2) * 1.6) * crown.s
+      ctx.fillStyle = colors[i % colors.length]
       ctx.beginPath()
-      ctx.arc(30 + i * 8, 34 + (i % 2) * 6, 2.1, 0, Math.PI * 2)
+      ctx.ellipse(px, py, rx, ry, ((i % 5) - 2) * 0.2, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  ctx.fillStyle = 'rgba(236, 244, 176, 0.34)'
+  ctx.beginPath()
+  ctx.ellipse(38 + lean * 2, 24, 11, 6, -0.45, 0, Math.PI * 2)
+  ctx.fill()
+  if (variant === 2 || variant === 5 || variant === 7) {
+    ctx.fillStyle = variant === 2 ? '#e7a0b8' : variant === 5 ? '#f0d27a' : '#f2efe4'
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath()
+      ctx.arc(28 + i * 7, 32 + (i % 2) * 5, 2.2, 0, Math.PI * 2)
       ctx.fill()
     }
   }
@@ -122,7 +164,7 @@ function bakePalm(variant: number): Texture {
 
 function bakeFern(variant: number): Texture {
   const { canvas, ctx } = makeCanvas(36, 28)
-  ctx.strokeStyle = variant === 0 ? '#3f8a46' : '#2f6e3c'
+  ctx.strokeStyle = variant === 0 ? '#3f8a46' : variant === 1 ? '#2f6e3c' : '#4f9a58'
   ctx.lineWidth = 1.6
   for (let i = 0; i < 5; i++) {
     ctx.beginPath()
@@ -140,7 +182,7 @@ function bakeBuilding(kind: string): Texture {
   ctx.ellipse(78, 116, 48, 10, 0.1, 0, Math.PI * 2)
   ctx.fill()
 
-  if (kind === 'village') {
+  if (kind === 'village' || kind === 'village_coastal' || kind === 'village_farm' || kind === 'village_fish') {
     drawHut(ctx, 42, 78, 0.86)
     drawHut(ctx, 78, 70, 1)
     drawHut(ctx, 112, 82, 0.9)
@@ -151,6 +193,23 @@ function bakeBuilding(kind: string): Texture {
       ctx.beginPath()
       ctx.ellipse(58 + i * 8, 108, 3.2, 1.6, 0, 0, Math.PI * 2)
       ctx.fill()
+    }
+    if (kind === 'village_farm') {
+      ctx.fillStyle = '#6f9a3e'
+      ctx.fillRect(28, 104, 22, 8)
+      ctx.fillStyle = '#c4a24a'
+      ctx.fillRect(108, 102, 18, 7)
+    } else if (kind === 'village_fish') {
+      ctx.fillStyle = '#3a6a78'
+      ctx.fillRect(30, 100, 28, 6)
+      ctx.strokeStyle = '#d8c48a'
+      ctx.beginPath()
+      ctx.moveTo(118, 96)
+      ctx.lineTo(132, 108)
+      ctx.stroke()
+    } else {
+      drawPalmMini(ctx, 24, 100)
+      drawPalmMini(ctx, 126, 104)
     }
   } else if (kind === 'logging_camp') {
     ctx.fillStyle = 'rgba(122, 86, 48, 0.55)'
@@ -182,6 +241,40 @@ function bakeBuilding(kind: string): Texture {
     drawThatch(ctx, 74, 56, 36, '#8aaa58', '#4f6a34')
     ctx.fillStyle = '#e7efd0'
     ctx.fillRect(69, 70, 10, 14)
+  } else if (kind === 'sawmill') {
+    drawShed(ctx, 70, 76)
+    drawLogStack(ctx, 108, 94)
+    ctx.fillStyle = '#8a8a82'
+    ctx.fillRect(40, 70, 8, 28)
+    ctx.fillStyle = '#c4a06a'
+    ctx.beginPath()
+    ctx.arc(44, 68, 10, 0, Math.PI * 2)
+    ctx.fill()
+  } else if (kind === 'warehouse') {
+    drawIsoBox(ctx, 74, 82, 40, 20, '#7a6244', '#5c4830')
+    ctx.fillStyle = '#4a3a28'
+    ctx.beginPath()
+    ctx.moveTo(30, 74)
+    ctx.lineTo(74, 52)
+    ctx.lineTo(118, 74)
+    ctx.lineTo(74, 86)
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillStyle = '#d2b07a'
+    ctx.fillRect(66, 78, 16, 16)
+  } else if (kind === 'coal_mine' || kind === 'gold_mine') {
+    ctx.fillStyle = '#5a5348'
+    ctx.fillRect(58, 58, 8, 42)
+    ctx.fillRect(86, 58, 8, 42)
+    ctx.fillStyle = kind === 'gold_mine' ? '#d4b04a' : '#3a3a38'
+    ctx.fillRect(52, 50, 48, 10)
+    ctx.fillStyle = '#8a8478'
+    ctx.beginPath()
+    ctx.moveTo(48, 100)
+    ctx.lineTo(74, 78)
+    ctx.lineTo(104, 100)
+    ctx.closePath()
+    ctx.fill()
   } else {
     drawIsoBox(ctx, 74, 80, 38, 18, '#6a5840', '#4e4030')
     drawThatch(ctx, 74, 54, 44, '#c49652', '#7a5a2c')

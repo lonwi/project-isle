@@ -11,8 +11,24 @@ export interface TerrainFrame {
 
 const PAD = 90
 export const TERRAIN_SCALE = 0.5
+export const TERRAIN_CHUNK = 16
 
-export function terrainBounds(width: number, height: number): {
+export interface TerrainChunk {
+  canvas: HTMLCanvasElement
+  originX: number
+  originY: number
+  cx: number
+  cy: number
+  key: string
+}
+
+export function terrainScale(width: number): number {
+  if (width >= 128) return 0.28
+  if (width >= 96) return 0.36
+  return 0.5
+}
+
+export function terrainBounds(width: number, height: number, scale = terrainScale(width)): {
   originX: number
   originY: number
   canvasW: number
@@ -31,40 +47,109 @@ export function terrainBounds(width: number, height: number): {
   return {
     originX: minX - PAD,
     originY: minY - PAD,
-    canvasW: Math.ceil((maxX - minX + PAD * 2) * TERRAIN_SCALE),
-    canvasH: Math.ceil((maxY - minY + PAD * 2) * TERRAIN_SCALE),
+    canvasW: Math.ceil((maxX - minX + PAD * 2) * scale),
+    canvasH: Math.ceil((maxY - minY + PAD * 2) * scale),
   }
 }
 
-export function bakeTerrain(state: SimState): TerrainFrame {
-  const bounds = terrainBounds(state.width, state.height)
-  const canvas = document.createElement('canvas')
-  canvas.width = bounds.canvasW
-  canvas.height = bounds.canvasH
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('2d context unavailable')
-  const image = ctx.createImageData(bounds.canvasW, bounds.canvasH)
-  const data = image.data
+interface FieldPack {
+  landMask: Float32Array
+  landDist: Float32Array
+  oceanDist: Float32Array
+  riverDist: Float32Array
+  coast: { x: number; y: number }[]
+}
+
+function buildFields(state: SimState): FieldPack {
   const landMask = Float32Array.from(state.tiles, (tile) => (tile.kind === 'ocean' ? 0 : 1))
   const landDist = distanceField(state, (tile) => tile.kind !== 'ocean')
   const oceanDist = distanceField(state, (tile) => tile.kind === 'ocean')
   const riverDist = distanceField(state, (tile) => tile.kind === 'river')
   const coast: { x: number; y: number }[] = []
-
   for (const tile of state.tiles) {
     if (tile.kind === 'sand' || (tile.kind !== 'ocean' && oceanDist[tile.y * state.width + tile.x] <= 1)) {
       if (hash2(tile.x, tile.y, state.seed + 4) > 0.72) coast.push({ x: tile.x, y: tile.y })
     }
   }
+  return { landMask, landDist, oceanDist, riverDist, coast }
+}
 
-  for (let py = 0; py < bounds.canvasH; py++) {
-    const sy = bounds.originY + py / TERRAIN_SCALE
-    for (let px = 0; px < bounds.canvasW; px++) {
-      const sx = bounds.originX + px / TERRAIN_SCALE
-      const warp = (valueNoise(sx * 0.035, sy * 0.05, state.seed) - 0.5) * 10
-      const iso = screenToIso(sx + warp, sy + warp * 0.45)
-      const sample = sampleIsland(state, iso.x, iso.y, landMask, landDist, oceanDist, riverDist)
-      const i = (py * bounds.canvasW + px) * 4
+export function bakeTerrain(state: SimState): TerrainFrame {
+  const scale = terrainScale(state.width)
+  const bounds = terrainBounds(state.width, state.height, scale)
+  const fields = buildFields(state)
+  const canvas = rasterChunk(state, fields, bounds.originX, bounds.originY, bounds.canvasW, bounds.canvasH, scale, 0, 0, state.width, state.height)
+  return { canvas, originX: bounds.originX, originY: bounds.originY, coast: fields.coast }
+}
+
+export function bakeTerrainChunks(state: SimState): { chunks: TerrainChunk[]; coast: { x: number; y: number }[]; scale: number } {
+  const full = bakeTerrain(state)
+  const scale = terrainScale(state.width)
+  const chunks: TerrainChunk[] = []
+  const cols = Math.ceil(state.width / TERRAIN_CHUNK)
+  const rows = Math.ceil(state.height / TERRAIN_CHUNK)
+  const sliceW = Math.ceil(full.canvas.width / cols)
+  const sliceH = Math.ceil(full.canvas.height / rows)
+  const pad = 2
+  for (let cy = 0; cy < rows; cy++) {
+    for (let cx = 0; cx < cols; cx++) {
+      const x0 = cx * TERRAIN_CHUNK
+      const y0 = cy * TERRAIN_CHUNK
+      const x1 = Math.min(state.width, x0 + TERRAIN_CHUNK)
+      const y1 = Math.min(state.height, y0 + TERRAIN_CHUNK)
+      const sx = Math.max(0, cx * sliceW - (cx > 0 ? pad : 0))
+      const sy = Math.max(0, cy * sliceH - (cy > 0 ? pad : 0))
+      const sx1 = Math.min(full.canvas.width, (cx + 1) * sliceW + (cx < cols - 1 ? pad : 0))
+      const sy1 = Math.min(full.canvas.height, (cy + 1) * sliceH + (cy < rows - 1 ? pad : 0))
+      const sw = Math.max(1, sx1 - sx)
+      const sh = Math.max(1, sy1 - sy)
+      const canvas = document.createElement('canvas')
+      canvas.width = sw
+      canvas.height = sh
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('2d context unavailable')
+      ctx.drawImage(full.canvas, sx, sy, sw, sh, 0, 0, sw, sh)
+      chunks.push({
+        canvas,
+        originX: full.originX + sx / scale,
+        originY: full.originY + sy / scale,
+        cx,
+        cy,
+        key: chunkSignature(state, x0, y0, x1, y1),
+      })
+    }
+  }
+  return { chunks, coast: full.coast, scale }
+}
+
+function rasterChunk(
+  state: SimState,
+  fields: FieldPack,
+  originX: number,
+  originY: number,
+  canvasW: number,
+  canvasH: number,
+  scale: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvasW
+  canvas.height = canvasH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('2d context unavailable')
+  const image = ctx.createImageData(canvasW, canvasH)
+  const data = image.data
+  for (let py = 0; py < canvasH; py++) {
+    const sy = originY + py / scale
+    for (let px = 0; px < canvasW; px++) {
+      const sx = originX + px / scale
+      const warp = (valueNoise(sx * 0.018, sy * 0.024, state.seed) - 0.5) * 8
+      const iso = screenToIso(sx + warp, sy + warp * 0.4)
+      const sample = sampleIsland(state, iso.x, iso.y, fields.landMask, fields.landDist, fields.oceanDist, fields.riverDist)
+      const i = (py * canvasW + px) * 4
       data[i] = sample.r
       data[i + 1] = sample.g
       data[i + 2] = sample.b
@@ -72,38 +157,27 @@ export function bakeTerrain(state: SimState): TerrainFrame {
     }
   }
   ctx.putImageData(image, 0, 0)
-  paintCanopyMass(ctx, state, bounds.originX, bounds.originY)
-  paintCoastDetails(ctx, state, bounds.originX, bounds.originY)
-  paintVillageYards(ctx, state, bounds.originX, bounds.originY)
-  return { canvas, originX: bounds.originX, originY: bounds.originY, coast }
+  paintCanopyMass(ctx, state, originX, originY, scale, x0, y0, x1, y1)
+  paintCoastDetails(ctx, state, originX, originY, scale, x0, y0, x1, y1)
+  paintVillageYards(ctx, state, originX, originY, scale)
+  return canvas
 }
 
-export function bakeFog(state: SimState): HTMLCanvasElement {
-  const bounds = terrainBounds(state.width, state.height)
-  const canvas = document.createElement('canvas')
-  canvas.width = bounds.canvasW
-  canvas.height = bounds.canvasH
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('2d context unavailable')
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-
-  for (const tile of state.tiles) {
-    if (tile.explored || tile.kind === 'ocean') continue
-    const edge = exploredNeighbor(state, tile)
-    const pos = isoToScreen(tile.x, tile.y, tile.elevation)
-    const x = (pos.sx - bounds.originX) * TERRAIN_SCALE
-    const y = (pos.sy - bounds.originY) * TERRAIN_SCALE
-    const radius = (edge ? 34 : 46) * TERRAIN_SCALE
-    const mist = ctx.createRadialGradient(x, y - 6, 4, x, y, radius)
-    const alpha = edge ? 0.34 : 0.58
-    mist.addColorStop(0, `rgba(214, 232, 220, ${alpha})`)
-    mist.addColorStop(0.45, `rgba(168, 204, 190, ${alpha * 0.72})`)
-    mist.addColorStop(1, 'rgba(150, 190, 180, 0)')
-    ctx.fillStyle = mist
-    ctx.beginPath()
-    ctx.ellipse(x, y - 4, radius * 1.15, radius * 0.62, 0, 0, Math.PI * 2)
-    ctx.fill()
+export function chunkSignature(state: SimState, x0: number, y0: number, x1: number, y1: number): string {
+  let sig = `${state.seed}:${x0},${y0}:`
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const tile = state.tiles[y * state.width + x]
+      sig += `${tile.kind[0]}${tile.elevation}${tile.biome[0]}`
+    }
   }
+  return sig
+}
+
+export function bakeFog(_state: SimState): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = 2
+  canvas.height = 2
   return canvas
 }
 
@@ -138,7 +212,7 @@ function sampleIsland(
       g = lerp(g, 246, foam * 0.85)
       b = lerp(b, 236, foam * 0.8)
     }
-    const sparkle = n2 > 0.82 ? 18 : 0
+    const sparkle = n2 > 0.93 ? 8 : 0
     return { r: r + sparkle, g: g + sparkle, b: b + sparkle * 0.6 }
   }
 
@@ -167,9 +241,20 @@ function sampleIsland(
   }
 
   const elev = sampleElevation(state, fx, fy)
-  const light = 1 + elev * 0.045 + (n - 0.5) * 0.08
-  r = clamp(r * light + (n2 - 0.5) * 10, 0, 255)
-  g = clamp(g * light + (n - 0.5) * 8, 0, 255)
+  const slope = sampleElevation(state, fx + 0.8, fy) - sampleElevation(state, fx - 0.8, fy)
+  const biome = sampleBiome(state, fx, fy)
+  if (biome === 'mangrove' || biome === 'swamp') {
+    r = lerp(r, 62, 0.28)
+    g = lerp(g, 108, 0.22)
+    b = lerp(b, 72, 0.18)
+  } else if (biome === 'montane') {
+    r = lerp(r, 128, 0.22)
+    g = lerp(g, 124, 0.18)
+    b = lerp(b, 112, 0.16)
+  }
+  const light = 1 + elev * 0.05 + slope * 0.04 + (n - 0.5) * 0.04
+  r = clamp(r * light + (n2 - 0.5) * 4, 0, 255)
+  g = clamp(g * light + (n - 0.5) * 3, 0, 255)
   b = clamp(b * (light - 0.02), 0, 255)
 
   if (toOcean < 0.85 && land > 0.5 && land < 0.62) {
@@ -218,22 +303,28 @@ function paintCanopyMass(
   state: SimState,
   originX: number,
   originY: number,
+  scale = terrainScale(state.width),
+  x0 = 0,
+  y0 = 0,
+  x1 = state.width,
+  y1 = state.height,
 ): void {
   const greens = ['#1d5330', '#2a6b38', '#3d8440', '#5c9a48', '#86b85a', '#2f7440', '#6aa34e']
   for (const tile of state.tiles) {
+    if (tile.x < x0 - 1 || tile.y < y0 - 1 || tile.x >= x1 + 1 || tile.y >= y1 + 1) continue
     if (tile.kind !== 'forest' && tile.kind !== 'jungle') continue
     const pos = isoToScreen(tile.x, tile.y, tile.elevation)
-    const x = (pos.sx - originX) * TERRAIN_SCALE
-    const y = (pos.sy - originY) * TERRAIN_SCALE
-    const blobs = tile.kind === 'jungle' ? 6 : 4
+    const x = (pos.sx - originX) * scale
+    const y = (pos.sy - originY) * scale
+    const blobs = tile.kind === 'jungle' ? 5 : 3
     for (let i = 0; i < blobs; i++) {
       const ox = (hash2(tile.x, tile.y, state.seed + i * 5) - 0.5) * 22
       const oy = (hash2(tile.y, tile.x, state.seed + 9 + i) - 0.5) * 12
-      const rx = 10 + hash2(tile.x, i, state.seed + 2) * 8
+      const rx = 11 + hash2(tile.x, i, state.seed + 2) * 8
       const ry = 6 + hash2(tile.y, i, state.seed + 4) * 4
       const flower = hash2(tile.x, tile.y, state.seed + 30) > 0.985 && i === 0
       ctx.fillStyle = flower ? (tile.variant % 2 === 0 ? '#d7a0b0' : '#d7c56a') : greens[(tile.variant + i) % greens.length]
-      ctx.globalAlpha = tile.kind === 'jungle' ? 0.78 : 0.62
+      ctx.globalAlpha = tile.kind === 'jungle' ? 0.72 : 0.56
       ctx.beginPath()
       ctx.ellipse(x + ox, y + oy - 2, rx, ry, (i - 1) * 0.3, 0, Math.PI * 2)
       ctx.fill()
@@ -247,15 +338,21 @@ function paintCoastDetails(
   state: SimState,
   originX: number,
   originY: number,
+  scale = terrainScale(state.width),
+  x0 = 0,
+  y0 = 0,
+  x1 = state.width,
+  y1 = state.height,
 ): void {
   for (const tile of state.tiles) {
+    if (tile.x < x0 - 1 || tile.y < y0 - 1 || tile.x >= x1 + 1 || tile.y >= y1 + 1) continue
     if (tile.kind === 'ocean') continue
     const nearOcean = neighbors(state, tile).some((n) => n.kind === 'ocean')
     if (!nearOcean) continue
     if (hash2(tile.x, tile.y, state.seed + 21) < 0.62) continue
     const pos = isoToScreen(tile.x, tile.y, 0)
-    const x = (pos.sx - originX) * TERRAIN_SCALE
-    const y = (pos.sy - originY) * TERRAIN_SCALE
+    const x = (pos.sx - originX) * scale
+    const y = (pos.sy - originY) * scale
     ctx.fillStyle = 'rgba(92, 88, 78, 0.55)'
     ctx.beginPath()
     ctx.ellipse(x + 4, y + 3, 4, 2, 0.3, 0, Math.PI * 2)
@@ -269,8 +366,8 @@ function paintCoastDetails(
   for (const tile of state.tiles) {
     if (tile.kind !== 'rock' && tile.elevation < 3) continue
     const pos = isoToScreen(tile.x, tile.y, tile.elevation)
-    const x = (pos.sx - originX) * TERRAIN_SCALE
-    const y = (pos.sy - originY - tile.elevation * 3) * TERRAIN_SCALE
+    const x = (pos.sx - originX) * scale
+    const y = (pos.sy - originY - tile.elevation * 3) * scale
     ctx.fillStyle = 'rgba(28, 32, 24, 0.22)'
     ctx.beginPath()
     ctx.ellipse(x + 5, y + 6, 8, 3, 0, 0, Math.PI * 2)
@@ -298,13 +395,14 @@ function paintVillageYards(
   state: SimState,
   originX: number,
   originY: number,
+  scale = terrainScale(state.width),
 ): void {
   const hq = state.buildings.find((b) => b.kind === 'hq')
   for (const building of state.buildings) {
     if (building.kind !== 'village' && building.kind !== 'hq') continue
     const pos = isoToScreen(building.x, building.y, 0)
-    const x = (pos.sx - originX) * TERRAIN_SCALE
-    const y = (pos.sy - originY) * TERRAIN_SCALE
+    const x = (pos.sx - originX) * scale
+    const y = (pos.sy - originY) * scale
     const yard = ctx.createRadialGradient(x, y, 2, x, y, 23)
     yard.addColorStop(0, 'rgba(186, 150, 92, 0.55)')
     yard.addColorStop(1, 'rgba(186, 150, 92, 0)')
@@ -318,10 +416,10 @@ function paintVillageYards(
       ctx.lineWidth = 3
       ctx.lineCap = 'round'
       ctx.beginPath()
-      ctx.moveTo((from.sx - originX) * TERRAIN_SCALE, (from.sy - originY) * TERRAIN_SCALE)
+      ctx.moveTo((from.sx - originX) * scale, (from.sy - originY) * scale)
       ctx.quadraticCurveTo(
-        ((from.sx + pos.sx) / 2 - originX + 12) * TERRAIN_SCALE,
-        ((from.sy + pos.sy) / 2 - originY - 8) * TERRAIN_SCALE,
+        ((from.sx + pos.sx) / 2 - originX + 12) * scale,
+        ((from.sy + pos.sy) / 2 - originY - 8) * scale,
         x,
         y,
       )
@@ -385,6 +483,13 @@ function sampleElevation(state: SimState, fx: number, fy: number): number {
   return state.tiles[y * state.width + x]?.elevation ?? 0
 }
 
+function sampleBiome(state: SimState, fx: number, fy: number): Tile['biome'] {
+  const x = Math.round(fx)
+  const y = Math.round(fy)
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return 'beach'
+  return state.tiles[y * state.width + x]?.biome ?? 'beach'
+}
+
 function tileOrOcean(state: SimState, x: number, y: number): Tile {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) {
     return OCEAN_TILE
@@ -405,6 +510,10 @@ const OCEAN_TILE: Tile = {
   explored: true,
   hiddenSite: null,
   discovered: false,
+  biome: 'beach',
+  deposit: null,
+  depositAmount: 0,
+  surveyed: false,
   variant: 0,
 }
 
@@ -417,10 +526,6 @@ function neighbors(state: SimState, tile: Tile): Tile[] {
     out.push(state.tiles[y * state.width + x])
   }
   return out
-}
-
-function exploredNeighbor(state: SimState, tile: Tile): boolean {
-  return neighbors(state, tile).some((n) => n.explored)
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -438,7 +543,5 @@ export function kindSignature(state: SimState): string {
 }
 
 export function fogSignature(state: SimState): string {
-  let n = 0
-  for (const tile of state.tiles) if (tile.explored) n++
-  return `${state.seed}:${n}:${state.discoveries.length}`
+  return `${state.seed}:${state.discoveries.length}`
 }

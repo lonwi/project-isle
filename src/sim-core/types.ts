@@ -8,6 +8,10 @@ export type TileKind =
   | 'rock'
   | 'clearing'
 
+export type Biome = 'beach' | 'mangrove' | 'swamp' | 'grass' | 'dipterocarp' | 'montane'
+
+export type DepositKind = 'timber' | 'coal' | 'iron' | 'gold' | 'oil'
+
 export type BuildingKind =
   | 'hq'
   | 'village'
@@ -15,8 +19,24 @@ export type BuildingKind =
   | 'eco_lodge'
   | 'ranger_station'
   | 'road'
+  | 'sawmill'
+  | 'warehouse'
+  | 'coal_mine'
+  | 'gold_mine'
 
 export type AgentRole = 'scout' | 'builder' | 'envoy'
+
+export type SkillId =
+  | 'construction'
+  | 'exploration'
+  | 'localEcology'
+  | 'fauna'
+  | 'flora'
+  | 'localCulture'
+  | 'negotiation'
+  | 'employment'
+  | 'industrial'
+  | 'criminal'
 
 export type TaskKind =
   | 'explore'
@@ -31,10 +51,13 @@ export type TaskKind =
 
 export type Priority = 'high' | 'normal' | 'low'
 export type Speed = 0 | 1 | 2 | 3
-export type OverlayMode = 'default' | 'ecology' | 'resources'
-export type HiddenSiteId = 'sanctuary' | 'orchids'
+export type OverlayMode = 'default' | 'ecology' | 'resources' | 'deposits' | 'height'
+export type HiddenSiteId = 'sanctuary' | 'orchids' | 'ruins' | 'rich_deposit'
 export type CrisisKind = 'illicit_logging' | 'unrest' | 'cartel'
 export type CrisisChoice = 'social' | 'intervene' | 'compromise'
+export type WarehouseMode = 'internal' | 'export'
+export type VillageStyle = 'coastal' | 'farm' | 'fish'
+export type StatId = 'biodiversity' | 'emu' | 'timber' | 'food' | 'labor' | 'trust'
 
 export type AlertKind =
   | 'timber_low'
@@ -50,6 +73,7 @@ export type AlertKind =
   | 'funds_low'
   | 'labor_strain'
   | 'crisis'
+  | 'idle_reason'
 
 export interface Vec2 {
   x: number
@@ -60,6 +84,7 @@ export interface Tile {
   x: number
   y: number
   kind: TileKind
+  biome: Biome
   elevation: number
   forestHealth: number
   biodiversity: number
@@ -69,6 +94,9 @@ export interface Tile {
   explored: boolean
   hiddenSite: HiddenSiteId | null
   discovered: boolean
+  deposit: DepositKind | null
+  depositAmount: number
+  surveyed: boolean
   variant: number
 }
 
@@ -82,6 +110,8 @@ export interface Building {
   active: boolean
   stalled: boolean
   stallReason: string | null
+  mode: WarehouseMode
+  villageStyle: VillageStyle | null
 }
 
 export interface AgentTask {
@@ -94,7 +124,10 @@ export interface AgentTask {
 
 export interface Agent {
   id: string
+  catalogId: string
+  name: string
   role: AgentRole
+  skills: Partial<Record<SkillId, number>>
   x: number
   y: number
   path: Vec2[]
@@ -103,6 +136,14 @@ export interface Agent {
   progressMax: number
   moving: boolean
   upkeep: number
+}
+
+export interface RosterEntry {
+  catalogId: string
+  name: string
+  role: AgentRole
+  skills: Partial<Record<SkillId, number>>
+  hired: boolean
 }
 
 export interface VillageState {
@@ -114,6 +155,18 @@ export interface VillageState {
   trust: number
   training: number
   happiness: number
+  population: number
+  unskilledLabor: number
+  efficiency: number
+}
+
+export interface StockState {
+  timber: number
+  planks: number
+  coal: number
+  iron: number
+  gold: number
+  oil: number
 }
 
 export interface Alert {
@@ -123,6 +176,7 @@ export interface Alert {
   x?: number
   y?: number
   buildingId?: string
+  detail?: string
 }
 
 export interface CrisisState {
@@ -136,6 +190,9 @@ export interface CycleStats {
   timberHarvested: number
   lodgeIncome: number
   grant: number
+  exportIncome: number
+  sawmillPlanks: number
+  mineOutput: number
 }
 
 export interface EligibleTile {
@@ -143,6 +200,19 @@ export interface EligibleTile {
   y: number
   actions: TaskKind[]
   reachable: boolean
+  blockedReason: string | null
+}
+
+export interface FlowLine {
+  key: string
+  amount: number
+}
+
+export interface ResourceBreakdown {
+  id: StatId
+  value: number
+  sources: FlowLine[]
+  drains: FlowLine[]
 }
 
 export interface SimState {
@@ -160,7 +230,9 @@ export interface SimState {
   tiles: Tile[]
   buildings: Building[]
   agents: Agent[]
+  roster: RosterEntry[]
   village: VillageState
+  stock: StockState
   alerts: Alert[]
   crisis: CrisisState | null
   crisisCooldown: number
@@ -185,4 +257,9 @@ export interface DispatchRequest {
   x: number
   y: number
   buildingKind?: BuildingKind
+}
+
+export interface MoveProfile {
+  exploration: boolean
+  construction: boolean
 }

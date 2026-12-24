@@ -1,4 +1,5 @@
 export type AudioBus = 'ambient' | 'sfx' | 'alerts'
+export type LocationBed = 'ocean' | 'jungle' | 'logging' | 'village' | 'river' | 'lodge' | 'hq'
 
 export interface AudioSettings {
   ambient: number
@@ -23,9 +24,18 @@ export class AudioEngine {
   private ambientGain: GainNode | null = null
   private sfxGain: GainNode | null = null
   private alertGain: GainNode | null = null
+  private locationGain: GainNode | null = null
   private ambientStarted = false
   private birdTimer = 0
+  private location: LocationBed = 'hq'
+  private hidden = false
   settings: AudioSettings = { ...DEFAULTS }
+
+  constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => this.setHidden(document.hidden))
+    }
+  }
 
   unlock(): void {
     if (!this.ctx) {
@@ -34,11 +44,14 @@ export class AudioEngine {
       this.ambientGain = this.ctx.createGain()
       this.sfxGain = this.ctx.createGain()
       this.alertGain = this.ctx.createGain()
+      this.locationGain = this.ctx.createGain()
       this.ambientGain.connect(this.ctx.destination)
       this.sfxGain.connect(this.ctx.destination)
       this.alertGain.connect(this.ctx.destination)
+      this.locationGain.connect(this.ctx.destination)
       this.apply()
     }
+    if (this.hidden) return
     if (this.ctx.state === 'suspended') void this.ctx.resume()
     if (!this.ambientStarted) this.startAmbient()
   }
@@ -48,17 +61,29 @@ export class AudioEngine {
     this.apply()
   }
 
+  setHidden(hidden: boolean): void {
+    this.hidden = hidden
+    if (!this.ctx) return
+    if (hidden) void this.ctx.suspend()
+    else if (this.ctx.state === 'suspended') void this.ctx.resume()
+    this.apply()
+  }
+
+  setLocation(location: LocationBed): void {
+    this.location = location
+  }
+
   tick(dt: number): void {
-    if (!this.ctx || !this.ambientStarted) return
+    if (!this.ctx || !this.ambientStarted || this.hidden) return
     this.birdTimer -= dt
     if (this.birdTimer <= 0) {
-      this.birdTimer = 2.4 + Math.random() * 4.5
-      if (!this.settings.muteAmbient) this.chirp()
+      this.birdTimer = 2.8 + Math.random() * 4.2
+      if (!this.settings.muteAmbient) this.locationTick()
     }
   }
 
   play(kind: 'dispatch' | 'discover' | 'build' | 'trust' | 'crisis' | 'click' | 'pause'): void {
-    if (!this.ctx) return
+    if (!this.ctx || this.hidden) return
     const alertish = kind === 'crisis'
     if (alertish && this.settings.muteAlerts) return
     if (!alertish && this.settings.muteSfx) return
@@ -73,11 +98,24 @@ export class AudioEngine {
     else this.blip(dest, 520, 0.04)
   }
 
+  playArrival(location: LocationBed): void {
+    this.location = location
+    if (!this.ctx || this.hidden || this.settings.muteSfx || !this.sfxGain) return
+    if (location === 'jungle') this.chirp(this.sfxGain, 0.07)
+    else if (location === 'logging') this.thud(this.sfxGain)
+    else if (location === 'village') this.chatter(this.sfxGain)
+    else if (location === 'river') this.water(this.sfxGain)
+    else if (location === 'lodge') this.chime(this.sfxGain, [784, 988], 0.08)
+    else this.blip(this.sfxGain, 420, 0.05)
+  }
+
   private apply(): void {
-    if (!this.ambientGain || !this.sfxGain || !this.alertGain) return
-    this.ambientGain.gain.value = this.settings.muteAmbient ? 0 : this.settings.ambient
-    this.sfxGain.gain.value = this.settings.muteSfx ? 0 : this.settings.sfx
-    this.alertGain.gain.value = this.settings.muteAlerts ? 0 : this.settings.alerts
+    if (!this.ambientGain || !this.sfxGain || !this.alertGain || !this.locationGain) return
+    const silent = this.hidden
+    this.ambientGain.gain.value = silent || this.settings.muteAmbient ? 0 : this.settings.ambient * 0.55
+    this.sfxGain.gain.value = silent || this.settings.muteSfx ? 0 : this.settings.sfx
+    this.alertGain.gain.value = silent || this.settings.muteAlerts ? 0 : this.settings.alerts
+    this.locationGain.gain.value = silent || this.settings.muteAmbient ? 0 : this.settings.ambient * 0.7
   }
 
   private startAmbient(): void {
@@ -89,42 +127,46 @@ export class AudioEngine {
     for (let i = 0; i < data.length; i++) {
       const white = Math.random() * 2 - 1
       last = (last + 0.02 * white) / 1.02
-      data[i] = last * 3.2
+      data[i] = last * 2.2
     }
     const src = this.ctx.createBufferSource()
     src.buffer = buffer
     src.loop = true
     const filter = this.ctx.createBiquadFilter()
     filter.type = 'lowpass'
-    filter.frequency.value = 680
-    const lfo = this.ctx.createOscillator()
-    const lfoGain = this.ctx.createGain()
-    lfo.frequency.value = 0.07
-    lfoGain.gain.value = 180
-    lfo.connect(lfoGain)
-    lfoGain.connect(filter.frequency)
+    filter.frequency.value = 420
     src.connect(filter)
     filter.connect(this.ambientGain)
     src.start()
-    lfo.start()
 
     const ocean = this.ctx.createBufferSource()
     ocean.buffer = buffer
     ocean.loop = true
     const oceanFilter = this.ctx.createBiquadFilter()
     oceanFilter.type = 'bandpass'
-    oceanFilter.frequency.value = 420
-    oceanFilter.Q.value = 0.7
+    oceanFilter.frequency.value = 280
+    oceanFilter.Q.value = 0.6
     const oceanGain = this.ctx.createGain()
-    oceanGain.gain.value = 0.35
+    oceanGain.gain.value = 0.06
     ocean.connect(oceanFilter)
     oceanFilter.connect(oceanGain)
     oceanGain.connect(this.ambientGain)
     ocean.start()
   }
 
-  private chirp(): void {
-    if (!this.ctx || !this.ambientGain) return
+  private locationTick(): void {
+    if (!this.locationGain) return
+    if (this.location === 'jungle') this.chirp(this.locationGain, 0.045)
+    else if (this.location === 'logging') this.thud(this.locationGain)
+    else if (this.location === 'village') this.chatter(this.locationGain)
+    else if (this.location === 'river') this.water(this.locationGain)
+    else if (this.location === 'lodge') this.chime(this.locationGain, [880, 1174], 0.1)
+    else if (this.location === 'ocean') this.water(this.locationGain)
+    else this.chirp(this.locationGain, 0.03)
+  }
+
+  private chirp(dest: GainNode, peak: number): void {
+    if (!this.ctx) return
     const osc = this.ctx.createOscillator()
     const gain = this.ctx.createGain()
     osc.type = 'sine'
@@ -134,12 +176,50 @@ export class AudioEngine {
     osc.frequency.exponentialRampToValueAtTime(base * 1.25, now + 0.08)
     osc.frequency.exponentialRampToValueAtTime(base * 0.9, now + 0.16)
     gain.gain.setValueAtTime(0.0001, now)
-    gain.gain.exponentialRampToValueAtTime(0.05, now + 0.02)
+    gain.gain.exponentialRampToValueAtTime(peak, now + 0.02)
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18)
     osc.connect(gain)
-    gain.connect(this.ambientGain)
+    gain.connect(dest)
     osc.start(now)
     osc.stop(now + 0.2)
+  }
+
+  private thud(dest: GainNode): void {
+    if (!this.ctx) return
+    const osc = this.ctx.createOscillator()
+    const gain = this.ctx.createGain()
+    osc.type = 'triangle'
+    const now = this.ctx.currentTime
+    osc.frequency.setValueAtTime(140, now)
+    osc.frequency.exponentialRampToValueAtTime(70, now + 0.18)
+    gain.gain.setValueAtTime(0.08, now)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2)
+    osc.connect(gain)
+    gain.connect(dest)
+    osc.start(now)
+    osc.stop(now + 0.22)
+  }
+
+  private chatter(dest: GainNode): void {
+    if (!this.ctx) return
+    this.blip(dest, 320 + Math.random() * 80, 0.05)
+    this.blip(dest, 240 + Math.random() * 40, 0.04)
+  }
+
+  private water(dest: GainNode): void {
+    if (!this.ctx) return
+    const osc = this.ctx.createOscillator()
+    const gain = this.ctx.createGain()
+    osc.type = 'sine'
+    const now = this.ctx.currentTime
+    osc.frequency.value = 180 + Math.random() * 40
+    gain.gain.setValueAtTime(0.0001, now)
+    gain.gain.exponentialRampToValueAtTime(0.03, now + 0.08)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.4)
+    osc.connect(gain)
+    gain.connect(dest)
+    osc.start(now)
+    osc.stop(now + 0.42)
   }
 
   private chime(dest: GainNode, notes: number[], step: number): void {

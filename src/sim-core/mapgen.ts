@@ -1,6 +1,6 @@
 import { fbm, hash2, mulberry32 } from './rng.ts'
 import { gridHeight, gridWidth, idx, isLand, tileAt } from './pathfinding.ts'
-import type { Building, HiddenSiteId, Tile, TileKind } from './types.ts'
+import type { Biome, Building, DepositKind, HiddenSiteId, Tile, TileKind, VillageStyle } from './types.ts'
 
 export interface GeneratedIsland {
   tiles: Tile[]
@@ -12,7 +12,7 @@ export interface GeneratedIsland {
   height: number
 }
 
-export function generateIsland(seed: number, size = 48): GeneratedIsland {
+export function generateIsland(seed: number, size = 96): GeneratedIsland {
   const width = size
   const height = size
   const tiles: Tile[] = []
@@ -44,16 +44,20 @@ export function generateIsland(seed: number, size = 48): GeneratedIsland {
         x,
         y,
         kind,
+        biome: land ? biomeFor(kind, elevation) : 'beach',
         elevation,
         forestHealth: land ? 60 + Math.floor(elevNoise * 32) : 0,
         biodiversity: land ? 56 + Math.floor(hash2(x, y, seed + 3) * 34) : 0,
         pollution: 0,
         timber: 0,
         timberMax: 0,
-        explored: false,
+        explored: true,
         hiddenSite: null,
         discovered: false,
-        variant: Math.floor(hash2(x, y, seed) * 4),
+        deposit: null,
+        depositAmount: 0,
+        surveyed: false,
+        variant: Math.floor(hash2(x, y, seed) * 6),
       })
     }
   }
@@ -76,17 +80,15 @@ export function generateIsland(seed: number, size = 48): GeneratedIsland {
   openHqYard(tiles, hq)
   placeHidden(tiles, seed, hq)
   scarLogging(tiles, seed, width, height)
-
-  const reveal = size >= 48 ? 6 : 5
-  revealAround(tiles, hq.x, hq.y, reveal)
-  for (const village of villages) revealAround(tiles, village.x, village.y, 3)
-  for (const tile of tiles) {
-    if (tile.kind === 'ocean' || tile.kind === 'river') tile.explored = true
-  }
+  paintBiomes(tiles)
+  placeDeposits(tiles, seed)
+  for (const tile of tiles) tile.explored = true
 
   const buildings: Building[] = [
     makeBuilding('hq-1', 'hq', hq.x, hq.y),
-    ...villages.map((village, i) => makeBuilding(`village-${i + 1}`, 'village', village.x, village.y)),
+    ...villages.map((village, i) =>
+      makeBuilding(`village-${i + 1}`, 'village', village.x, village.y, villageStyle(i)),
+    ),
   ]
 
   return { tiles, buildings, hq, village: home, villages, width, height }
@@ -123,7 +125,13 @@ function edgeFactor(x: number, y: number, width: number, height: number, seed: n
   return Math.hypot(nx, ny) + (fbm(x * 0.1, y * 0.1, seed + 2) - 0.5) * 0.15
 }
 
-function makeBuilding(id: string, kind: Building['kind'], x: number, y: number): Building {
+function makeBuilding(
+  id: string,
+  kind: Building['kind'],
+  x: number,
+  y: number,
+  villageStyle: VillageStyle | null = null,
+): Building {
   return {
     id,
     kind,
@@ -134,7 +142,24 @@ function makeBuilding(id: string, kind: Building['kind'], x: number, y: number):
     active: true,
     stalled: false,
     stallReason: null,
+    mode: 'internal',
+    villageStyle,
   }
+}
+
+function villageStyle(index: number): VillageStyle {
+  if (index === 0) return 'coastal'
+  if (index === 1) return 'fish'
+  return 'farm'
+}
+
+function biomeFor(kind: TileKind, elevation: number): Biome {
+  if (kind === 'sand') return 'beach'
+  if (kind === 'rock' || elevation >= 3) return 'montane'
+  if (kind === 'jungle' || kind === 'forest') return 'dipterocarp'
+  if (kind === 'river') return 'mangrove'
+  if (kind === 'grass' || kind === 'clearing') return 'grass'
+  return 'beach'
 }
 
 function carveRiver(tiles: Tile[], seed: number, startFrac: number, startY: number): void {
@@ -245,14 +270,54 @@ function placeHidden(tiles: Tile[], seed: number, hq: { x: number; y: number }):
     const db = Math.hypot(b.x - hq.x, b.y - hq.y)
     return db - da || hash2(a.x, a.y, seed + 8) - hash2(b.x, b.y, seed + 8)
   })
-  const sites: HiddenSiteId[] = ['sanctuary', 'orchids']
+  const sites: HiddenSiteId[] = ['sanctuary', 'orchids', 'ruins', 'rich_deposit']
   for (let i = 0; i < sites.length; i++) {
     const tile = jungle[i * 3] ?? jungle[i]
     if (!tile) continue
     tile.hiddenSite = sites[i]
     tile.biodiversity = 96
     tile.forestHealth = 94
+    tile.discovered = false
   }
+}
+
+function paintBiomes(tiles: Tile[]): void {
+  for (const tile of tiles) {
+    if (tile.kind === 'ocean') {
+      tile.biome = 'beach'
+      continue
+    }
+    const nearRiver = neighbors(tiles, tile.x, tile.y).some((n) => tileAt(tiles, n.x, n.y)?.kind === 'river')
+    const nearOcean = neighbors(tiles, tile.x, tile.y).some((n) => tileAt(tiles, n.x, n.y)?.kind === 'ocean')
+    if (tile.kind === 'sand' || nearOcean) tile.biome = 'beach'
+    else if (nearRiver && tile.elevation <= 1) tile.biome = tile.kind === 'grass' ? 'swamp' : 'mangrove'
+    else if (tile.kind === 'rock' || tile.elevation >= 3) tile.biome = 'montane'
+    else if (tile.kind === 'jungle' || tile.kind === 'forest') tile.biome = 'dipterocarp'
+    else tile.biome = 'grass'
+  }
+}
+
+function placeDeposits(tiles: Tile[], seed: number): void {
+  const land = tiles.filter((tile) => tile.kind !== 'ocean' && tile.kind !== 'river')
+  const place = (kind: DepositKind, pred: (tile: Tile) => boolean, count: number, amount: number) => {
+    const spots = land
+      .filter((tile) => pred(tile) && !tile.deposit && tile.kind !== 'clearing')
+      .sort((a, b) => hash2(a.x, a.y, seed + kind.length * 17) - hash2(b.x, b.y, seed + kind.length * 17))
+    for (const tile of spots.slice(0, count)) {
+      tile.deposit = kind
+      tile.depositAmount = amount + Math.floor(hash2(tile.x, tile.y, seed + 44) * amount)
+      if (kind === 'timber') {
+        tile.timber = Math.max(tile.timber, tile.depositAmount)
+        tile.timberMax = Math.max(tile.timberMax, tile.timber)
+      }
+    }
+  }
+  const scale = Math.max(1, Math.round(tiles.length / (48 * 48)))
+  place('timber', (tile) => tile.kind === 'forest' || tile.kind === 'jungle', 8 * scale, 28)
+  place('coal', (tile) => tile.kind === 'rock' || tile.biome === 'montane', 4 * scale, 40)
+  place('iron', (tile) => tile.kind === 'rock' || tile.elevation >= 2, 3 * scale, 32)
+  place('gold', (tile) => tile.kind === 'jungle' || tile.kind === 'rock', 2 * scale, 18)
+  place('oil', (tile) => tile.biome === 'swamp' || tile.biome === 'mangrove' || tile.kind === 'sand', 2 * scale, 24)
 }
 
 function scarLogging(tiles: Tile[], seed: number, width: number, height: number): void {
@@ -338,6 +403,7 @@ function flattenSite(tiles: Tile[], x: number, y: number, kind: TileKind): void 
   tile.kind = kind
   tile.elevation = 0
   tile.explored = true
+  tile.biome = kind === 'sand' ? 'beach' : 'grass'
   for (const n of neighbors(tiles, x, y)) {
     const other = tileAt(tiles, n.x, n.y)
     if (!other || other.kind === 'ocean' || other.kind === 'river') continue

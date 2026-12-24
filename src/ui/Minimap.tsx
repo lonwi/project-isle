@@ -47,7 +47,7 @@ export function Minimap({ state, view, label, collapsed, onToggle, onJump }: Min
 
     for (const tile of state.tiles) {
       const p = project(tile.x, tile.y)
-      ctx.fillStyle = minimapColor(tile.kind, tile.explored)
+      ctx.fillStyle = minimapColor(tile.kind)
       ctx.fillRect(p.x - 1.6, p.y - 1.1, 3.4, 2.3)
     }
     for (const building of state.buildings) {
@@ -110,7 +110,11 @@ export function Minimap({ state, view, label, collapsed, onToggle, onJump }: Min
           onPointerDown={(e) => {
             drag.current = true
             jumpFromEvent(e.clientX, e.clientY)
-            e.currentTarget.setPointerCapture(e.pointerId)
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId)
+            } catch {
+              /* Some touch browsers reject capture after the pointer has already ended. */
+            }
           }}
           onPointerMove={(e) => {
             if (!drag.current) return
@@ -125,8 +129,7 @@ export function Minimap({ state, view, label, collapsed, onToggle, onJump }: Min
   )
 }
 
-function minimapColor(kind: SimState['tiles'][number]['kind'], explored: boolean): string {
-  if (!explored && kind !== 'ocean') return '#7ea898'
+function minimapColor(kind: SimState['tiles'][number]['kind']): string {
   if (kind === 'ocean') return '#1f7f8c'
   if (kind === 'river') return '#3ec6c0'
   if (kind === 'sand') return '#e0c48a'

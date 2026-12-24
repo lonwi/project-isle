@@ -2,12 +2,18 @@ import { GAME_CONFIG } from '../config.ts'
 import {
   BUILD_COST,
   CYCLE_TICKS,
+  EXPORT_PRICE,
+  HIRE_COST,
+  LABOR_POP,
   MAX_QUEUE,
+  MAX_STAFF,
+  MIN_STAFF,
   MOVE_TICKS,
   SAVE_VERSION,
   START,
   TASK_TICKS,
   TICK_MS,
+  TRAIN_GAIN,
   UPKEEP,
 } from './constants.ts'
 import { generateIsland, revealAround } from './mapgen.ts'
@@ -18,14 +24,16 @@ import {
   idx,
   isLand,
   isReachable,
+  jungleBlockReason,
+  profileFromAgent,
   reachableKeys,
   tileAt,
 } from './pathfinding.ts'
+import { catalogById, hasSkill, startingRoster, wageFor } from './roster.ts'
 import { migrateState } from './save.ts'
 import { mulberry32 } from './rng.ts'
 import type {
   Agent,
-  AgentRole,
   AlertKind,
   Building,
   BuildingKind,
@@ -34,13 +42,25 @@ import type {
   DispatchRequest,
   EligibleTile,
   Priority,
+  ResourceBreakdown,
   SimState,
   Speed,
+  StatId,
   TaskKind,
   Tile,
+  WarehouseMode,
 } from './types.ts'
 
-const BUILDABLE: BuildingKind[] = ['logging_camp', 'eco_lodge', 'ranger_station', 'road']
+const BUILDABLE: BuildingKind[] = [
+  'logging_camp',
+  'eco_lodge',
+  'ranger_station',
+  'road',
+  'sawmill',
+  'warehouse',
+  'coal_mine',
+  'gold_mine',
+]
 
 export class Simulation {
   private state: SimState
@@ -206,16 +226,20 @@ export class Simulation {
   getEligibleTiles(agentId: string): EligibleTile[] {
     const agent = this.state.agents.find((a) => a.id === agentId)
     if (!agent) return []
-    const reachable = reachableKeys(this.state.tiles, this.state.buildings, agent.role, agent)
+    const mover = profileFromAgent(agent)
+    const reachable = reachableKeys(this.state.tiles, this.state.buildings, mover, agent)
+    const buildings = this.buildingIndex()
     const out: EligibleTile[] = []
     for (const tile of this.state.tiles) {
-      const actions = this.actionsFor(agent, tile)
+      const actions = this.actionsFor(agent, tile, buildings)
       if (actions.length === 0) continue
+      const canReach = isReachable(reachable, tile.x, tile.y)
       out.push({
         x: tile.x,
         y: tile.y,
         actions,
-        reachable: isReachable(reachable, tile.x, tile.y),
+        reachable: canReach,
+        blockedReason: canReach ? null : jungleBlockReason(this.state.tiles, this.state.buildings, mover, tile.x, tile.y),
       })
     }
     return out
@@ -242,7 +266,7 @@ export class Simulation {
       agent.path = []
       return
     }
-    const path = findPath(this.state.tiles, this.state.buildings, agent.role, agent, task)
+    const path = findPath(this.state.tiles, this.state.buildings, profileFromAgent(agent), agent, task)
     if (!path) {
       this.pushAlert('site_stall', task.x, task.y)
       agent.tasks.shift()
@@ -267,7 +291,7 @@ export class Simulation {
           if (next) {
             agent.x = next.x
             agent.y = next.y
-            if (agent.role === 'scout') revealAround(this.state.tiles, agent.x, agent.y, 2)
+            if (this.canScout(agent)) this.revealDiscoveries(agent.x, agent.y, 1)
           }
           if (agent.path.length === 0) {
             agent.moving = false
@@ -297,21 +321,14 @@ export class Simulation {
     if (!tile) return
     if (kind === 'explore') {
       revealAround(this.state.tiles, x, y, 3)
+      this.revealDiscoveries(x, y, 3)
       tile.explored = true
-      if (tile.hiddenSite && !tile.discovered) {
-        tile.discovered = true
-        this.state.discoveries.push(tile.hiddenSite)
-        this.pushAlert('discovery', x, y)
-        if (tile.hiddenSite === 'sanctuary') this.state.sanctuaryFound = true
-        if (tile.hiddenSite === 'orchids') {
-          tile.biodiversity = 100
-          this.state.emu += 40
-        }
-      }
     } else if (kind === 'survey') {
       tile.forestHealth = clamp(tile.forestHealth + 4, 0, 100)
       tile.biodiversity = clamp(tile.biodiversity + 6, 0, 100)
-      revealAround(this.state.tiles, x, y, 1)
+      tile.surveyed = true
+      this.revealDeposits(x, y, 2)
+      this.revealDiscoveries(x, y, 1)
     } else if (kind === 'reforest') {
       if (tile.kind === 'clearing' || tile.kind === 'grass') tile.kind = 'forest'
       tile.forestHealth = clamp(tile.forestHealth + 22, 0, 100)
@@ -332,6 +349,8 @@ export class Simulation {
         active: true,
         stalled: false,
         stallReason: null,
+        mode: 'internal',
+        villageStyle: null,
       })
       if (buildingKind === 'road' && tile.kind === 'jungle') tile.explored = true
       this.pushAlert('build_complete', x, y)
@@ -342,7 +361,10 @@ export class Simulation {
     } else if (kind === 'train_village') {
       this.state.village.training = Math.min(4, this.state.village.training + 1)
       this.state.village.trust = clamp(this.state.village.trust + 4, 0, 100)
-      this.state.village.food = clamp(this.state.village.food + 8, 0, 140)
+      this.state.village.food = clamp(this.state.village.food + 8, 0, 180)
+      this.state.village.efficiency = clamp(this.state.village.efficiency + 6, 0, 100)
+      this.state.village.population = Math.min(220, this.state.village.population + 8)
+      this.unlockLabor()
     } else if (kind === 'build_trust') {
       this.state.village.trust = clamp(this.state.village.trust + 9, 0, 100)
       this.state.village.happiness = clamp(this.state.village.happiness + 6, 0, 100)
@@ -362,7 +384,16 @@ export class Simulation {
   }
 
   private runCycle(): void {
-    const stats = { income: 0, upkeep: 0, timberHarvested: 0, lodgeIncome: 0, grant: 0 }
+    const stats = {
+      income: 0,
+      upkeep: 0,
+      timberHarvested: 0,
+      lodgeIncome: 0,
+      grant: 0,
+      exportIncome: 0,
+      sawmillPlanks: 0,
+      mineOutput: 0,
+    }
     if (this.state.grantCooldown > 0) this.state.grantCooldown -= 1
     if (this.state.crisisCooldown > 0) this.state.crisisCooldown -= 1
 
@@ -417,8 +448,10 @@ export class Simulation {
       const harvest = Math.min(3 + camp.level, remaining)
       this.harvest(groves, harvest)
       this.state.timber += harvest
+      this.state.stock.timber = this.state.timber
       stats.timberHarvested += harvest
       this.degradeAround(camp.x, camp.y, 2, 3 + camp.level, 2, 4)
+      this.revealDiscoveries(camp.x, camp.y, 2)
       camp.stalled = false
       camp.stallReason = null
     }
@@ -465,6 +498,8 @@ export class Simulation {
       ranger.stallReason = null
     }
 
+    this.runIndustry(stats)
+
     const hqUpkeep = UPKEEP.hq
     if (this.state.emu >= hqUpkeep) {
       this.state.emu -= hqUpkeep
@@ -489,7 +524,7 @@ export class Simulation {
   private flowResources(): void {
     const village = this.state.village
     const foodGain = 5 + village.training * 3 + this.villages().length * 2
-    village.food = clamp(village.food + foodGain, 0, 140)
+    village.food = clamp(village.food + foodGain + Math.round(village.efficiency / 25), 0, 180)
     village.foodNeed = 5 + this.state.buildings.filter((b) => b.kind === 'eco_lodge' && b.active).length * 2
 
     const timberNeed = Math.max(1, this.villages().length)
@@ -508,8 +543,14 @@ export class Simulation {
 
   private updateVillage(): void {
     const v = this.state.village
-    v.labor = 6 + v.training * 3 + this.villages().length * 3
-    v.happiness = clamp(Math.round((v.trust + v.prosperity + Math.min(100, v.food)) / 3), 0, 100)
+    if (v.food >= v.foodNeed) {
+      v.population = Math.min(220, v.population + 1 + v.training)
+    } else {
+      v.population = Math.max(80, v.population - 1)
+    }
+    this.unlockLabor()
+    v.labor = 6 + v.training * 3 + this.villages().length * 3 + v.unskilledLabor
+    v.happiness = clamp(Math.round((v.trust + v.prosperity + Math.min(100, v.food) + v.efficiency) / 4), 0, 100)
 
     if (v.laborUsed > v.labor) {
       v.trust = clamp(v.trust - 5, 0, 100)
@@ -561,6 +602,7 @@ export class Simulation {
       grove.timber -= take
       left -= take
       grove.forestHealth = clamp(grove.forestHealth - 4, 0, 100)
+      if (grove.hiddenSite && !grove.discovered) this.discoverSite(grove)
     }
   }
 
@@ -656,38 +698,44 @@ export class Simulation {
         return { ok: false, reason: 'err.bad_build' }
       }
     }
-    const path = findPath(this.state.tiles, this.state.buildings, agent.role, agent, tile)
+    const mover = profileFromAgent(agent)
+    const blocked = jungleBlockReason(this.state.tiles, this.state.buildings, mover, tile.x, tile.y)
+    if (blocked) return { ok: false, reason: blocked }
+    const path = findPath(this.state.tiles, this.state.buildings, mover, agent, tile)
     if (!path) return { ok: false, reason: 'err.unreachable' }
     return { ok: true }
   }
 
-  private actionsFor(agent: Agent, tile: Tile): TaskKind[] {
-    const building = this.state.buildings.find((b) => b.x === tile.x && b.y === tile.y && b.kind !== 'road')
-    const road = this.state.buildings.find((b) => b.x === tile.x && b.y === tile.y && b.kind === 'road')
+  private buildingIndex(): Map<string, Building> {
+    const index = new Map<string, Building>()
+    for (const building of this.state.buildings) {
+      if (building.kind === 'road') continue
+      index.set(`${building.x},${building.y}`, building)
+    }
+    return index
+  }
+
+  private actionsFor(agent: Agent, tile: Tile, buildings = this.buildingIndex()): TaskKind[] {
+    const building = buildings.get(`${tile.x},${tile.y}`)
     const actions: TaskKind[] = []
-    if (agent.role === 'scout') {
-      if (tile.kind === 'jungle' || !tile.explored || (tile.hiddenSite && !tile.discovered)) {
+    if (this.canScout(agent)) {
+      if (tile.kind === 'jungle' || (tile.hiddenSite && !tile.discovered) || tile.kind === 'clearing') {
         actions.push('explore')
       }
-      if (tile.explored && (tile.kind === 'forest' || tile.kind === 'jungle' || tile.kind === 'grass')) {
+      if (tile.kind === 'forest' || tile.kind === 'jungle' || tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'rock') {
         actions.push('survey')
       }
-      if (tile.explored && (tile.kind === 'clearing' || tile.kind === 'grass' || tile.forestHealth < 50)) {
+      if (tile.kind === 'clearing' || tile.kind === 'grass' || tile.forestHealth < 50) {
         actions.push('reforest')
       }
     }
-    if (agent.role === 'builder') {
+    if (this.canBuild(agent)) {
       const occupied = Boolean(building)
-      const canPlace =
-        this.canBuildOn(tile, 'logging_camp') ||
-        this.canBuildOn(tile, 'eco_lodge') ||
-        this.canBuildOn(tile, 'ranger_station') ||
-        this.canBuildOn(tile, 'road')
+      const canPlace = BUILDABLE.some((kind) => this.canBuildOn(tile, kind))
       if (!occupied && canPlace) actions.push('build')
-      if (building && building.kind !== 'village' && building.level < 3) actions.push('upgrade')
-      void road
+      if (building && building.kind !== 'village' && building.kind !== 'hq' && building.level < 3) actions.push('upgrade')
     }
-    if (agent.role === 'envoy') {
+    if (this.canEnvoy(agent)) {
       if (building?.kind === 'village' || this.nearAnyVillage(tile)) {
         actions.push('train_village', 'build_trust')
       }
@@ -706,18 +754,23 @@ export class Simulation {
     if (kind === 'road') {
       return tile.kind !== 'ocean'
     }
-    if (!tile.explored) return false
-    if (tile.kind === 'ocean' || tile.kind === 'river' || tile.kind === 'rock' || tile.kind === 'jungle') return false
+    if (tile.kind === 'ocean' || tile.kind === 'river' || tile.kind === 'jungle') return false
     if (kind === 'logging_camp') return tile.kind === 'forest' || tile.kind === 'clearing' || tile.kind === 'grass'
     if (kind === 'eco_lodge') return tile.kind === 'sand' || tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'forest'
     if (kind === 'ranger_station') return tile.kind === 'forest' || tile.kind === 'grass' || tile.kind === 'clearing'
+    if (kind === 'sawmill' || kind === 'warehouse') {
+      return tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'sand' || tile.kind === 'forest'
+    }
+    if (kind === 'coal_mine') return tile.deposit === 'coal' && tile.depositAmount > 0
+    if (kind === 'gold_mine') return tile.deposit === 'gold' && tile.depositAmount > 0
     return false
   }
 
   eligibleBuildTiles(kind: BuildingKind): EligibleTile[] {
-    const builder = this.state.agents.find((a) => a.role === 'builder')
+    const builder = this.state.agents.find((a) => this.canBuild(a))
     if (!builder) return []
-    const reachable = reachableKeys(this.state.tiles, this.state.buildings, 'builder', builder)
+    const mover = profileFromAgent(builder)
+    const reachable = reachableKeys(this.state.tiles, this.state.buildings, mover, builder)
     return this.state.tiles
       .filter((t) => this.canBuildOn(t, kind))
       .map((t) => ({
@@ -725,7 +778,315 @@ export class Simulation {
         y: t.y,
         actions: ['build'] as TaskKind[],
         reachable: isReachable(reachable, t.x, t.y),
+        blockedReason: isReachable(reachable, t.x, t.y)
+          ? null
+          : jungleBlockReason(this.state.tiles, this.state.buildings, mover, t.x, t.y),
       }))
+  }
+
+  hireAgent(catalogId: string): CommandResult {
+    if (this.state.agents.length >= MAX_STAFF) return { ok: false, reason: 'err.staff_full' }
+    const entry = this.state.roster.find((item) => item.catalogId === catalogId)
+    const catalog = catalogById(catalogId)
+    if (!entry || !catalog || entry.hired) return { ok: false, reason: 'err.already_hired' }
+    if (this.state.emu < HIRE_COST) return { ok: false, reason: 'err.cannot_afford' }
+    const hq = this.state.buildings.find((b) => b.kind === 'hq')
+    if (!hq) return { ok: false, reason: 'err.no_building' }
+    this.state.emu -= HIRE_COST
+    entry.hired = true
+    const agent = makeAgent(catalog.startId ?? `agent-${catalogId}`, catalogId, hq.x, hq.y)
+    agent.skills = { ...entry.skills }
+    agent.upkeep = wageFor(agent.skills)
+    this.state.agents.push(agent)
+    return { ok: true }
+  }
+
+  fireAgent(agentId: string): CommandResult {
+    if (this.state.agents.length <= MIN_STAFF) return { ok: false, reason: 'err.staff_min' }
+    const agent = this.state.agents.find((item) => item.id === agentId)
+    if (!agent) return { ok: false, reason: 'err.no_agent' }
+    if (agent.tasks.length > 0) return { ok: false, reason: 'err.agent_busy' }
+    this.state.agents = this.state.agents.filter((item) => item.id !== agentId)
+    const entry = this.state.roster.find((item) => item.catalogId === agent.catalogId)
+    if (entry) entry.hired = false
+    return { ok: true }
+  }
+
+  trainAgent(agentId: string): CommandResult {
+    const trainee = this.state.agents.find((item) => item.id === agentId)
+    const hq = this.state.buildings.find((b) => b.kind === 'hq')
+    if (!trainee || !hq) return { ok: false, reason: 'err.no_agent' }
+    if (trainee.x !== hq.x || trainee.y !== hq.y) return { ok: false, reason: 'err.not_at_hq' }
+    if (trainee.tasks.length > 0) return { ok: false, reason: 'err.agent_busy' }
+    const trainer = this.state.agents.find(
+      (item) => hasSkill(item.skills, 'employment') && item.x === hq.x && item.y === hq.y && item.tasks.length === 0,
+    )
+    if (!trainer) return { ok: false, reason: 'err.need_employment' }
+    if (this.state.emu < 20) return { ok: false, reason: 'err.cannot_afford' }
+    this.state.emu -= 20
+    for (const skill of Object.keys(trainee.skills) as (keyof typeof trainee.skills)[]) {
+      trainee.skills[skill] = Math.min(100, (trainee.skills[skill] ?? 50) + TRAIN_GAIN)
+    }
+    trainee.upkeep = wageFor(trainee.skills)
+    const entry = this.state.roster.find((item) => item.catalogId === trainee.catalogId)
+    if (entry) entry.skills = { ...trainee.skills }
+    return { ok: true }
+  }
+
+  setWarehouseMode(buildingId: string, mode: WarehouseMode): CommandResult {
+    const building = this.state.buildings.find((item) => item.id === buildingId)
+    if (!building) return { ok: false, reason: 'err.no_building' }
+    if (building.kind !== 'warehouse' && building.kind !== 'sawmill' && building.kind !== 'coal_mine' && building.kind !== 'gold_mine') {
+      return { ok: false, reason: 'err.locked' }
+    }
+    building.mode = mode
+    return { ok: true }
+  }
+
+  inspectMove(agentId: string, x: number, y: number): string | null {
+    const agent = this.state.agents.find((item) => item.id === agentId)
+    const tile = tileAt(this.state.tiles, x, y)
+    if (!agent || !tile) return 'err.bad_tile'
+    return jungleBlockReason(this.state.tiles, this.state.buildings, profileFromAgent(agent), x, y)
+  }
+
+  surveyPreview(x: number, y: number): { deposits: number; discoveries: number; biodiversity: number } {
+    let deposits = 0
+    let discoveries = 0
+    for (const tile of this.state.tiles) {
+      if (chebyshev(tile, { x, y }) > 2) continue
+      if (tile.deposit && !tile.surveyed) deposits++
+      if (tile.hiddenSite && !tile.discovered) discoveries++
+    }
+    return { deposits, discoveries, biodiversity: 6 }
+  }
+
+  resourceBreakdown(id: StatId): ResourceBreakdown {
+    const cycle = this.state.lastCycle
+    if (id === 'emu') {
+      return {
+        id,
+        value: this.state.emu,
+        sources: [
+          { key: 'flow.lodge', amount: cycle.lodgeIncome },
+          { key: 'flow.export', amount: cycle.exportIncome },
+          { key: 'flow.grant', amount: cycle.grant },
+        ],
+        drains: [{ key: 'flow.upkeep', amount: cycle.upkeep }],
+      }
+    }
+    if (id === 'timber') {
+      return {
+        id,
+        value: this.state.timber,
+        sources: [{ key: 'flow.harvest', amount: cycle.timberHarvested }],
+        drains: [
+          { key: 'flow.villageTimber', amount: Math.max(1, this.villages().length) },
+          { key: 'flow.sawmill', amount: cycle.sawmillPlanks },
+        ],
+      }
+    }
+    if (id === 'food') {
+      const gain = 5 + this.state.village.training * 3 + this.villages().length * 2
+      return {
+        id,
+        value: Math.round(this.state.village.food),
+        sources: [{ key: 'flow.villageFood', amount: gain }],
+        drains: [{ key: 'flow.lodgeFood', amount: this.state.buildings.filter((b) => b.kind === 'eco_lodge' && b.active).length * 2 }],
+      }
+    }
+    if (id === 'labor') {
+      return {
+        id,
+        value: this.state.village.population,
+        sources: [{ key: 'flow.popGrowth', amount: this.state.village.food >= this.state.village.foodNeed ? 1 + this.state.village.training : 0 }],
+        drains: [{ key: 'flow.laborUsed', amount: this.state.village.laborUsed }],
+      }
+    }
+    if (id === 'trust') {
+      return {
+        id,
+        value: Math.round(this.state.village.trust),
+        sources: [{ key: 'flow.trainTrust', amount: this.state.village.training > 0 ? 1 : 0 }],
+        drains: [
+          { key: 'flow.pollutionTrust', amount: this.state.village.trust < 50 ? 2 : 0 },
+          { key: 'flow.foodTrust', amount: this.state.village.food < this.state.village.foodNeed ? 2 : 0 },
+        ],
+      }
+    }
+    return {
+      id: 'biodiversity',
+      value: this.state.biodiversity,
+      sources: [
+        { key: 'flow.ranger', amount: this.state.buildings.filter((b) => b.kind === 'ranger_station' && b.active).length * 3 },
+        { key: 'flow.reforest', amount: 0 },
+      ],
+      drains: [{ key: 'flow.loggingBio', amount: this.state.buildings.filter((b) => b.kind === 'logging_camp' && b.active).length * 2 }],
+    }
+  }
+
+  private canScout(agent: Agent): boolean {
+    return agent.role === 'scout' || hasSkill(agent.skills, 'exploration') || hasSkill(agent.skills, 'flora')
+  }
+
+  private canBuild(agent: Agent): boolean {
+    return agent.role === 'builder' || hasSkill(agent.skills, 'construction')
+  }
+
+  private canEnvoy(agent: Agent): boolean {
+    return (
+      agent.role === 'envoy' ||
+      hasSkill(agent.skills, 'localEcology') ||
+      hasSkill(agent.skills, 'negotiation') ||
+      hasSkill(agent.skills, 'localCulture')
+    )
+  }
+
+  private unlockLabor(): void {
+    const v = this.state.village
+    v.unskilledLabor = v.population >= LABOR_POP ? Math.max(2, Math.floor((v.population - 130) / 5)) : 0
+  }
+
+  private revealDeposits(x: number, y: number, radius: number): void {
+    for (const tile of this.state.tiles) {
+      if (chebyshev(tile, { x, y }) > radius) continue
+      if (tile.deposit) tile.surveyed = true
+    }
+  }
+
+  private revealDiscoveries(x: number, y: number, radius: number): void {
+    for (const tile of this.state.tiles) {
+      if (chebyshev(tile, { x, y }) > radius) continue
+      if (tile.hiddenSite && !tile.discovered) this.discoverSite(tile)
+    }
+  }
+
+  private discoverSite(tile: Tile): void {
+    if (!tile.hiddenSite || tile.discovered) return
+    tile.discovered = true
+    tile.surveyed = true
+    this.state.discoveries.push(tile.hiddenSite)
+    this.pushAlert('discovery', tile.x, tile.y)
+    if (tile.hiddenSite === 'sanctuary') this.state.sanctuaryFound = true
+    if (tile.hiddenSite === 'orchids') {
+      tile.biodiversity = 100
+      this.state.emu += 40
+    }
+    if (tile.hiddenSite === 'ruins') {
+      this.state.worldOpinion = clamp(this.state.worldOpinion + 4, 0, 100)
+      this.state.emu += 25
+    }
+    if (tile.hiddenSite === 'rich_deposit') {
+      tile.deposit = tile.deposit ?? 'gold'
+      tile.depositAmount = Math.max(tile.depositAmount, 36)
+      tile.surveyed = true
+    }
+  }
+
+  private runIndustry(stats: SimState['lastCycle']): void {
+    for (const mill of this.sortedBuildings('sawmill')) {
+      if (!mill.active) continue
+      const upkeep = UPKEEP.sawmill
+      if (this.state.timber < 2) {
+        mill.stalled = true
+        mill.stallReason = 'no_timber'
+        this.pushAlert('idle_reason', mill.x, mill.y, mill.id)
+        continue
+      }
+      if (this.state.emu < upkeep) {
+        mill.stalled = true
+        mill.stallReason = 'funds'
+        continue
+      }
+      this.state.emu -= upkeep
+      stats.upkeep += upkeep
+      const take = Math.min(2 + mill.level, this.state.timber)
+      this.state.timber -= take
+      const planks = take
+      stats.sawmillPlanks += planks
+      if (mill.mode === 'export') {
+        const income = planks * EXPORT_PRICE.planks
+        this.state.emu += income
+        stats.income += income
+        stats.exportIncome += income
+      } else {
+        this.state.stock.planks += planks
+      }
+      mill.stalled = false
+      mill.stallReason = null
+    }
+
+    for (const mine of [...this.sortedBuildings('coal_mine'), ...this.sortedBuildings('gold_mine')]) {
+      if (!mine.active) continue
+      const tile = tileAt(this.state.tiles, mine.x, mine.y)
+      const need = mine.kind === 'coal_mine' ? 'coal' : 'gold'
+      if (!tile || tile.deposit !== need || tile.depositAmount <= 0) {
+        mine.stalled = true
+        mine.stallReason = 'no_deposit'
+        this.pushAlert('idle_reason', mine.x, mine.y, mine.id)
+        continue
+      }
+      const upkeep = mine.kind === 'coal_mine' ? UPKEEP.coal_mine : UPKEEP.gold_mine
+      if (this.state.emu < upkeep) {
+        mine.stalled = true
+        mine.stallReason = 'funds'
+        continue
+      }
+      this.state.emu -= upkeep
+      stats.upkeep += upkeep
+      const take = Math.min(2 + mine.level, tile.depositAmount)
+      tile.depositAmount -= take
+      stats.mineOutput += take
+      if (mine.kind === 'gold_mine' || mine.mode === 'export') {
+        const price = mine.kind === 'gold_mine' ? EXPORT_PRICE.gold : EXPORT_PRICE.coal
+        const income = take * price
+        this.state.emu += income
+        stats.income += income
+        stats.exportIncome += income
+      } else {
+        this.state.stock.coal += take
+      }
+      this.degradeAround(mine.x, mine.y, 1, 2, 1, 3)
+      mine.stalled = false
+      mine.stallReason = null
+    }
+
+    for (const warehouse of this.sortedBuildings('warehouse')) {
+      if (!warehouse.active) continue
+      const upkeep = UPKEEP.warehouse
+      if (this.state.emu < upkeep) {
+        warehouse.stalled = true
+        warehouse.stallReason = 'funds'
+        continue
+      }
+      this.state.emu -= upkeep
+      stats.upkeep += upkeep
+      this.state.stock.timber = this.state.timber
+      if (warehouse.mode === 'export') {
+        const sellTimber = Math.min(4, this.state.timber)
+        const sellPlanks = Math.min(3, this.state.stock.planks)
+        const sellCoal = Math.min(3, this.state.stock.coal)
+        this.state.timber -= sellTimber
+        this.state.stock.timber = this.state.timber
+        this.state.stock.planks -= sellPlanks
+        this.state.stock.coal -= sellCoal
+        const income = sellTimber * EXPORT_PRICE.timber + sellPlanks * EXPORT_PRICE.planks + sellCoal * EXPORT_PRICE.coal
+        if (income <= 0) {
+          warehouse.stalled = true
+          warehouse.stallReason = 'export_wait'
+          this.pushAlert('idle_reason', warehouse.x, warehouse.y, warehouse.id)
+        } else {
+          this.state.emu += income
+          stats.income += income
+          stats.exportIncome += income
+          warehouse.stalled = false
+          warehouse.stallReason = null
+        }
+      } else {
+        warehouse.stalled = false
+        warehouse.stallReason = null
+      }
+    }
   }
 
   private villages(): Building[] {
@@ -766,9 +1127,9 @@ export class Simulation {
 function createInitialState(seed: number, size: number): SimState {
   const island = generateIsland(seed, size)
   const agents: Agent[] = [
-    makeAgent('scout-1', 'scout', island.hq.x, island.hq.y, UPKEEP.scout),
-    makeAgent('builder-1', 'builder', island.hq.x, island.hq.y, UPKEEP.builder),
-    makeAgent('envoy-1', 'envoy', island.hq.x, island.hq.y, UPKEEP.envoy),
+    makeAgent('scout-1', 'rick-groves', island.hq.x, island.hq.y),
+    makeAgent('builder-1', 'bob-moon', island.hq.x, island.hq.y),
+    makeAgent('envoy-1', 'billy-tell', island.hq.x, island.hq.y),
   ]
   const state: SimState = {
     version: SAVE_VERSION,
@@ -785,6 +1146,7 @@ function createInitialState(seed: number, size: number): SimState {
     tiles: island.tiles,
     buildings: island.buildings,
     agents,
+    roster: startingRoster(),
     village: {
       food: START.food,
       foodNeed: 5,
@@ -793,8 +1155,12 @@ function createInitialState(seed: number, size: number): SimState {
       prosperity: 46,
       trust: START.trust,
       training: 0,
-      happiness: 58,
+      happiness: START.happiness,
+      population: START.population,
+      unskilledLabor: 0,
+      efficiency: START.efficiency,
     },
+    stock: { timber: START.timber, planks: 0, coal: 0, iron: 0, gold: 0, oil: 0 },
     alerts: [],
     crisis: null,
     crisisCooldown: 4,
@@ -805,7 +1171,16 @@ function createInitialState(seed: number, size: number): SimState {
     discoveries: [],
     nextId: 10,
     cycleProgress: 0,
-    lastCycle: { income: 0, upkeep: 0, timberHarvested: 0, lodgeIncome: 0, grant: 0 },
+    lastCycle: {
+      income: 0,
+      upkeep: 0,
+      timberHarvested: 0,
+      lodgeIncome: 0,
+      grant: 0,
+      exportIncome: 0,
+      sawmillPlanks: 0,
+      mineOutput: 0,
+    },
     accMs: 0,
   }
   const sim = Object.create(Simulation.prototype) as Simulation
@@ -825,10 +1200,18 @@ function createInitialState(seed: number, size: number): SimState {
   return state
 }
 
-function makeAgent(id: string, role: AgentRole, x: number, y: number, upkeep: number): Agent {
+function makeAgent(id: string, catalogId: string, x: number, y: number): Agent {
+  const catalog = catalogById(catalogId)
+  const skills = catalog
+    ? Object.fromEntries(catalog.skills.map((skill) => [skill, 50]))
+    : { exploration: 50 }
+  const role = catalog?.role ?? 'scout'
   return {
     id,
+    catalogId,
+    name: catalog?.name ?? catalogId,
     role,
+    skills,
     x,
     y,
     path: [],
@@ -836,7 +1219,7 @@ function makeAgent(id: string, role: AgentRole, x: number, y: number, upkeep: nu
     progress: 0,
     progressMax: 0,
     moving: false,
-    upkeep,
+    upkeep: wageFor(skills),
   }
 }
 
