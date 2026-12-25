@@ -258,15 +258,17 @@ function sampleIsland(
   const elev = sampleElevation(state, fx, fy)
   const slopeX = sampleElevation(state, fx + 0.8, fy) - sampleElevation(state, fx - 0.8, fy)
   const slopeY = sampleElevation(state, fx, fy + 0.8) - sampleElevation(state, fx, fy - 0.8)
-  const biome = sampleBiome(state, fx, fy)
-  if (biome === 'mangrove' || biome === 'swamp') {
-    r = lerp(r, 62, 0.22)
-    g = lerp(g, 108, 0.18)
-    b = lerp(b, 72, 0.14)
-  } else if (biome === 'montane') {
-    r = lerp(r, 128, 0.16)
-    g = lerp(g, 124, 0.12)
-    b = lerp(b, 112, 0.1)
+  const wet = sampleBiomeWeight(state, fx, fy, (tile) => tile.biome === 'mangrove' || tile.biome === 'swamp')
+  const montane = sampleBiomeWeight(state, fx, fy, (tile) => tile.biome === 'montane')
+  if (wet > 0.01) {
+    r = lerp(r, 62, 0.22 * wet)
+    g = lerp(g, 108, 0.18 * wet)
+    b = lerp(b, 72, 0.14 * wet)
+  }
+  if (montane > 0.01) {
+    r = lerp(r, 128, 0.16 * montane)
+    g = lerp(g, 124, 0.12 * montane)
+    b = lerp(b, 112, 0.1 * montane)
   }
   const light = 1 + elev * 0.045 + slopeX * 0.05 - slopeY * 0.035 + (n - 0.5) * 0.035
   r = clamp(r * light + (n2 - 0.5) * 4, 0, 255)
@@ -307,10 +309,12 @@ function blendTexturedTerrain(
   const w10 = terrainWeights(tileOrOcean(state, x0 + 1, y0))
   const w01 = terrainWeights(tileOrOcean(state, x0, y0 + 1))
   const w11 = terrainWeights(tileOrOcean(state, x0 + 1, y0 + 1))
-  const grassW = lerp(lerp(w00.grass, w10.grass, tx), lerp(w01.grass, w11.grass, tx), ty)
-  const sandW = lerp(lerp(w00.sand, w10.sand, tx), lerp(w01.sand, w11.sand, tx), ty)
-  const dirtW = lerp(lerp(w00.dirt, w10.dirt, tx), lerp(w01.dirt, w11.dirt, tx), ty)
-  const rockW = lerp(lerp(w00.rock, w10.rock, tx), lerp(w01.rock, w11.rock, tx), ty)
+  const sxBlend = smoother(tx)
+  const syBlend = smoother(ty)
+  const grassW = lerp(lerp(w00.grass, w10.grass, sxBlend), lerp(w01.grass, w11.grass, sxBlend), syBlend)
+  const sandW = lerp(lerp(w00.sand, w10.sand, sxBlend), lerp(w01.sand, w11.sand, sxBlend), syBlend)
+  const dirtW = lerp(lerp(w00.dirt, w10.dirt, sxBlend), lerp(w01.dirt, w11.dirt, sxBlend), syBlend)
+  const rockW = lerp(lerp(w00.rock, w10.rock, sxBlend), lerp(w01.rock, w11.rock, sxBlend), syBlend)
   const grass = sampleGround(ground.grass, sx, sy)
   const sand = sampleGround(ground.sand, sx + 37, sy + 19)
   const dirt = sampleGround(ground.dirt, sx + 11, sy + 53)
@@ -319,17 +323,18 @@ function blendTexturedTerrain(
   let r = (grass.r * grassW + sand.r * sandW + dirt.r * dirtW + rock.r * rockW) / total
   let g = (grass.g * grassW + sand.g * sandW + dirt.g * dirtW + rock.g * rockW) / total
   let b = (grass.b * grassW + sand.b * sandW + dirt.b * dirtW + rock.b * rockW) / total
-  const kind = tileOrOcean(state, Math.round(x0 + tx), Math.round(y0 + ty)).kind
-  if (kind === 'jungle') {
-    r *= 0.78
-    g *= 0.86
-    b *= 0.74
-  } else if (kind === 'forest') {
-    r *= 0.86
-    g *= 0.92
-    b *= 0.82
-  }
-  return { r, g, b }
+  const shade = lerp(
+    lerp(canopyShade(tileOrOcean(state, x0, y0)), canopyShade(tileOrOcean(state, x0 + 1, y0)), sxBlend),
+    lerp(canopyShade(tileOrOcean(state, x0, y0 + 1)), canopyShade(tileOrOcean(state, x0 + 1, y0 + 1)), sxBlend),
+    syBlend,
+  )
+  return { r: r * shade, g: g * shade, b: b * shade }
+}
+
+function canopyShade(tile: Tile): number {
+  if (tile.kind === 'jungle') return 0.8
+  if (tile.kind === 'forest') return 0.88
+  return 1
 }
 
 function terrainWeights(tile: Tile): { grass: number; sand: number; dirt: number; rock: number } {
@@ -344,9 +349,25 @@ function terrainWeights(tile: Tile): { grass: number; sand: number; dirt: number
 function sampleGround(image: ImageData, sx: number, sy: number): { r: number; g: number; b: number } {
   const u = sx * 0.42
   const v = sy * 0.42
-  const x = ((Math.floor(u) % image.width) + image.width) % image.width
-  const y = ((Math.floor(v) % image.height) + image.height) % image.height
-  const i = (y * image.width + x) * 4
+  const x0 = Math.floor(u)
+  const y0 = Math.floor(v)
+  const tx = u - x0
+  const ty = v - y0
+  const c00 = groundPixel(image, x0, y0)
+  const c10 = groundPixel(image, x0 + 1, y0)
+  const c01 = groundPixel(image, x0, y0 + 1)
+  const c11 = groundPixel(image, x0 + 1, y0 + 1)
+  return {
+    r: lerp(lerp(c00.r, c10.r, tx), lerp(c01.r, c11.r, tx), ty),
+    g: lerp(lerp(c00.g, c10.g, tx), lerp(c01.g, c11.g, tx), ty),
+    b: lerp(lerp(c00.b, c10.b, tx), lerp(c01.b, c11.b, tx), ty),
+  }
+}
+
+function groundPixel(image: ImageData, x: number, y: number): { r: number; g: number; b: number } {
+  const px = ((x % image.width) + image.width) % image.width
+  const py = ((y % image.height) + image.height) % image.height
+  const i = (py * image.width + px) * 4
   return { r: image.data[i], g: image.data[i + 1], b: image.data[i + 2] }
 }
 
@@ -552,17 +573,38 @@ function fieldAt(state: SimState, field: Float32Array, x: number, y: number, fal
 }
 
 function sampleElevation(state: SimState, fx: number, fy: number): number {
-  const x = Math.round(fx)
-  const y = Math.round(fy)
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  const tx = smoother(fx - x0)
+  const ty = smoother(fy - y0)
+  const e00 = elevationAt(state, x0, y0)
+  const e10 = elevationAt(state, x0 + 1, y0)
+  const e01 = elevationAt(state, x0, y0 + 1)
+  const e11 = elevationAt(state, x0 + 1, y0 + 1)
+  return lerp(lerp(e00, e10, tx), lerp(e01, e11, tx), ty)
+}
+
+function elevationAt(state: SimState, x: number, y: number): number {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return 0
   return state.tiles[y * state.width + x]?.elevation ?? 0
 }
 
-function sampleBiome(state: SimState, fx: number, fy: number): Tile['biome'] {
-  const x = Math.round(fx)
-  const y = Math.round(fy)
-  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return 'beach'
-  return state.tiles[y * state.width + x]?.biome ?? 'beach'
+function sampleBiomeWeight(state: SimState, fx: number, fy: number, match: (tile: Tile) => boolean): number {
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  const tx = smoother(fx - x0)
+  const ty = smoother(fy - y0)
+  const w00 = biomeWeightAt(state, x0, y0, match)
+  const w10 = biomeWeightAt(state, x0 + 1, y0, match)
+  const w01 = biomeWeightAt(state, x0, y0 + 1, match)
+  const w11 = biomeWeightAt(state, x0 + 1, y0 + 1, match)
+  return lerp(lerp(w00, w10, tx), lerp(w01, w11, tx), ty)
+}
+
+function biomeWeightAt(state: SimState, x: number, y: number, match: (tile: Tile) => boolean): number {
+  if (x < 0 || y < 0 || x >= state.width || y >= state.height) return 0
+  const tile = state.tiles[y * state.width + x]
+  return tile && match(tile) ? 1 : 0
 }
 
 function tileOrOcean(state: SimState, x: number, y: number): Tile {
@@ -605,6 +647,11 @@ function neighbors(state: SimState, tile: Tile): Tile[] {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t
+}
+
+function smoother(t: number): number {
+  const x = clamp(t, 0, 1)
+  return x * x * x * (x * (x * 6 - 15) + 10)
 }
 
 function clamp(v: number, min: number, max: number): number {

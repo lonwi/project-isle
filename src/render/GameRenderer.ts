@@ -100,7 +100,7 @@ export class GameRenderer {
       this.safeDestroyApp()
       return
     }
-    this.world.addChild(this.ground, this.waterFx, this.overlayLayer, this.highlights, this.objects, this.fx)
+    this.world.addChild(this.ground, this.waterFx, this.objects, this.highlights, this.overlayLayer, this.fx)
     this.app.stage.addChild(this.world)
     this.bindInput()
     this.ready = true

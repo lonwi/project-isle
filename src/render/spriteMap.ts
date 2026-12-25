@@ -84,19 +84,19 @@ export function floraForTile(tile: Tile, seed: number, dense: boolean): SpritePl
   const roll = hash2(tile.x, tile.y, seed + 3)
   const flip = hash2(tile.x, tile.y, seed + 12) > 0.5
   const jitter = 0.86 + hash2(tile.x, tile.y, seed + 17) * 0.32
-  const ox = (hash2(tile.x, tile.y, seed + 9) - 0.5) * 16
-  const oy = (hash2(tile.y, tile.x, seed + 20) - 0.5) * 8
+  const ox = (hash2(tile.x, tile.y, seed + 9) - 0.5) * 28
+  const oy = (hash2(tile.y, tile.x, seed + 20) - 0.5) * 14
   const warm = hash2(tile.x, tile.y, seed + 28) > 0.5
   const tint = warm ? 0xfff3dc : 0xe7f2dc
 
   if (tile.kind === 'forest' || tile.kind === 'jungle') {
-    const density = tile.kind === 'jungle' ? (dense ? 0.3 : 0.4) : dense ? 0.4 : 0.52
+    const density = tile.kind === 'jungle' ? (dense ? 0.18 : 0.28) : dense ? 0.28 : 0.4
     if (roll > density) {
       let id: SpriteId = 'tree_dipterocarp'
       if (tile.biome === 'mangrove' || tile.biome === 'swamp') id = 'tree_mangrove'
       else if (hash2(tile.x, tile.y, seed + 41) > 0.86) id = 'tree_kapok'
       else if (hash2(tile.x, tile.y, seed + 44) > 0.93) id = 'tree_flowering'
-      const width = id === 'tree_kapok' ? 74 : id === 'tree_flowering' ? 62 : 66
+      const width = id === 'tree_kapok' ? 108 : id === 'tree_flowering' ? 92 : id === 'tree_mangrove' ? 96 : 98
       out.push({
         id,
         scale: (width / 220) * jitter,
@@ -106,6 +106,18 @@ export function floraForTile(tile: Tile, seed: number, dense: boolean): SpritePl
         tint: tile.biome === 'montane' ? 0xdce6cc : tint,
         shadow: id === 'tree_kapok' ? 0.3 : 0.24,
       })
+      if (tile.kind === 'jungle' && hash2(tile.x, tile.y, seed + 61) > 0.46) {
+        const mate: SpriteId = hash2(tile.y, tile.x, seed + 63) > 0.82 ? 'tree_flowering' : 'tree_dipterocarp'
+        out.push({
+          id: mate,
+          scale: ((mate === 'tree_flowering' ? 78 : 84) / 220) * jitter,
+          flip: !flip,
+          ox: ox - 16 + hash2(tile.x, tile.y, seed + 67) * 10,
+          oy: oy + 8,
+          tint,
+          shadow: 0.2,
+        })
+      }
     }
     if (hash2(tile.x, tile.y, seed + 40) > (dense ? 0.78 : 0.62)) {
       out.push({
@@ -125,7 +137,7 @@ export function floraForTile(tile: Tile, seed: number, dense: boolean): SpritePl
     if (roll > 0.72) {
       out.push({
         id: 'tree_palms',
-        scale: (68 / 220) * jitter,
+        scale: (86 / 220) * jitter,
         flip,
         ox,
         oy,
@@ -140,7 +152,7 @@ export function floraForTile(tile: Tile, seed: number, dense: boolean): SpritePl
     if (roll > 0.58) {
       out.push({
         id: 'tree_mangrove',
-        scale: (70 / 220) * jitter,
+        scale: (92 / 220) * jitter,
         flip,
         ox,
         oy,

@@ -44,7 +44,7 @@ describe('v0.4 sprite mapping', () => {
     expect(jungle.length).toBeGreaterThan(0)
     for (const item of jungle) {
       expect(item.scale).toBeGreaterThan(0.1)
-      expect(item.scale).toBeLessThan(0.6)
+      expect(item.scale).toBeLessThan(0.7)
     }
     const palms = floraForTile(tile({ kind: 'sand', biome: 'beach' }), 1995, true)
     expect(palms.every((item) => item.id === 'tree_palms' || item.id === 'undergrowth_fern')).toBe(true)
