@@ -13,6 +13,7 @@ import {
   Simulation,
   UPKEEP,
   deserializeState,
+  isReforestEligible,
   type BuildingKind,
   type CrisisChoice,
   type OverlayMode,
@@ -102,6 +103,7 @@ function discoveredSites(state: SimState): { x: number; y: number; labelKey: Mes
   const out: { x: number; y: number; labelKey: MessageKey }[] = []
   for (const tile of state.tiles) {
     if (tile.discovered && tile.hiddenSite) out.push({ x: tile.x, y: tile.y, labelKey: `site.${tile.hiddenSite}` as MessageKey })
+    else if (tile.discovered && tile.feature) out.push({ x: tile.x, y: tile.y, labelKey: `feature.${tile.feature}` as MessageKey })
     else if (tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) {
       out.push({ x: tile.x, y: tile.y, labelKey: `deposit.${tile.deposit}` as MessageKey })
     }
@@ -361,6 +363,10 @@ export function GameApp() {
             eligibleCache.current = { key: eligibleKey, tiles }
           }
           const eligible = eligibleCache.current.tiles
+          const reforestMarks =
+            uiRef.current.tool === 'forest'
+              ? sim.getState().tiles.filter((tile) => isReforestEligible(tile)).map((tile) => ({ x: tile.x, y: tile.y, elevation: tile.elevation }))
+              : []
           const hover = uiRef.current.hover
           let buildPreview = null as { kind: typeof uiRef.current.buildKind; valid: boolean; reason: string | null; costLabel?: string | null } | null
           let reasonLabel: string | null = null
@@ -383,6 +389,7 @@ export function GameApp() {
               eligible,
               hover,
               guideTiles: guideTilesRef.current,
+              reforestMarks,
               buildPreview,
               reasonLabel,
             },
@@ -470,7 +477,12 @@ export function GameApp() {
       return
     }
 
-    if (!agent) return
+    if (!agent) {
+      if (uiRef.current.tool === 'forest' && tile && isReforestEligible(tile)) {
+        dispatchReforest(x, y)
+      }
+      return
+    }
     const blocked = sim.inspectMove(agent.id, x, y)
     if (blocked) {
       toast(blocked as MessageKey)
@@ -502,6 +514,30 @@ export function GameApp() {
       return
     }
     setHud((prev) => ({ ...prev, pendingAction: { x, y, actions: eligible.actions } }))
+  }
+
+  const dispatchReforest = (x: number, y: number) => {
+    const sim = simRef.current
+    const state = sim.getState()
+    const selected = state.agents.find((agent) => agent.id === uiRef.current.selectedAgentId)
+    const scouts = state.agents.filter((agent) => agent.role === 'scout' || (agent.skills.exploration ?? 0) > 0 || (agent.skills.flora ?? 0) > 0)
+    const ranked = [...scouts].sort((a, b) => {
+      const idleA = a.tasks.length === 0 ? 0 : 1
+      const idleB = b.tasks.length === 0 ? 0 : 1
+      if (selected && a.id === selected.id) return -1
+      if (selected && b.id === selected.id) return 1
+      if (idleA !== idleB) return idleA - idleB
+      return Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)
+    })
+    const scout = ranked.find((agent) => agent.tasks.length < 3)
+    if (!scout) {
+      toast('err.no_agent')
+      return
+    }
+    const result = sim.dispatch({ agentId: scout.id, kind: 'reforest', x, y })
+    if (result.ok) audioRef.current.play('dispatch')
+    else toast(result.reason as MessageKey)
+    pushHud({ pendingAction: null, selectedTile: { x, y } })
   }
 
   useEffect(() => {
@@ -682,6 +718,7 @@ export function GameApp() {
     surveyedNow > surveyedAtStart.current || hud.sim.discoveries.length > 0,
     hud.sim.buildings.some((building) => building.kind === 'logging_camp' || building.kind === 'sawmill' || building.kind === 'eco_lodge'),
     hud.sim.village.training > 0 || hud.sim.village.trust > START.trust,
+    hud.sim.tiles.some((tile) => tile.kind === 'forest' && tile.forestHealth >= 60 && tile.timberMax > 0 && tile.timberMax <= 16),
   ]
   const guideDone = guideSteps.every(Boolean)
   const guideAvailable = !guideDismissed && !guideDone
@@ -752,7 +789,7 @@ export function GameApp() {
         rendererRef.current?.snapCamera()
       }
       pushHud()
-    } else {
+    } else if (step === 2) {
       selectAgent('envoy-1')
       const village = state.buildings.find((building) => building.kind === 'village')
       guideTilesRef.current = village ? [{ x: village.x, y: village.y }] : []
@@ -760,6 +797,16 @@ export function GameApp() {
         rendererRef.current?.jumpToTile(village.x, village.y)
         rendererRef.current?.snapCamera()
       }
+    } else {
+      selectAgent('scout-1')
+      uiRef.current.tool = 'forest'
+      const clearing = state.tiles.find((tile) => isReforestEligible(tile))
+      guideTilesRef.current = clearing ? [{ x: clearing.x, y: clearing.y }] : []
+      if (clearing) {
+        rendererRef.current?.jumpToTile(clearing.x, clearing.y)
+        rendererRef.current?.snapCamera()
+      }
+      pushHud()
     }
   }
 
@@ -913,7 +960,7 @@ export function GameApp() {
             <button className={hud.overlay === 'height' ? 'on' : ''} title={t('overlay.height')} onClick={() => { uiRef.current.overlay = 'height'; pushHud() }}><span>▲</span><small>{t('overlay.height.short')}</small></button>
             <button className={showHq ? 'on' : ''} title={t('hud.hq')} onClick={() => { setShowHq((v) => !v); setStatPopover(null) }}><span> HQ</span><small>{t('hud.hq')}</small></button>
             <button className={hud.tool === 'build' ? 'on' : ''} title={t('tool.build')} onClick={() => { uiRef.current.tool = 'build'; uiRef.current.selectedAgentId = 'builder-1'; if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'; pushHud() }}><span>⌂</span><small>{t('tool.build.short')}</small></button>
-            <button className={hud.tool === 'forest' ? 'on' : ''} title={t('tool.forest')} onClick={() => { uiRef.current.tool = 'forest'; uiRef.current.selectedAgentId = 'scout-1'; if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'; pushHud() }}><span>♣</span><small>{t('tool.forest.short')}</small></button>
+            <button className={hud.tool === 'forest' ? 'on' : ''} title={t('tool.forest.hint')} onClick={() => { uiRef.current.tool = 'forest'; uiRef.current.selectedAgentId = 'scout-1'; if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'; pushHud() }}><span>♣</span><small>{t('tool.forest.short')}</small></button>
             <button className={hud.overlay === 'survey' ? 'on' : ''} title={t('tool.explore')} onClick={() => { uiRef.current.tool = 'explore'; uiRef.current.selectedAgentId = 'scout-1'; uiRef.current.overlay = 'survey'; pushHud() }}><span>◉</span><small>{t('tool.explore.short')}</small></button>
           </nav>
 
@@ -933,7 +980,7 @@ export function GameApp() {
                   </div>
                   {!guideCollapsed && (
                     <ol>
-                      {(['guide.step1', 'guide.step2', 'guide.step3'] as const).map((key, index) => (
+                      {(['guide.step1', 'guide.step2', 'guide.step3', 'guide.step4'] as const).map((key, index) => (
                         <li key={key} className={guideSteps[index] ? 'done' : ''}>
                           <button onClick={() => runGuideStep(index)}>{t(key)}</button>
                         </li>
@@ -1039,6 +1086,35 @@ export function GameApp() {
               </div>
             )}
           </div>
+
+          {(hud.overlay === 'deposits' || hud.overlay === 'resources' || hud.overlay === 'height') && (
+            <div className="overlay-legend glass" role="note">
+              {hud.overlay === 'deposits' && (
+                <>
+                  <span><i className="swatch timber" />{t('legend.timber')}</span>
+                  <span><i className="swatch coal" />{t('legend.coal')}</span>
+                  <span><i className="swatch iron" />{t('legend.iron')}</span>
+                  <span><i className="swatch gold" />{t('legend.gold')}</span>
+                </>
+              )}
+              {hud.overlay === 'resources' && (
+                <>
+                  <span><i className="swatch flow" />{t('legend.flow')}</span>
+                  <span><i className="swatch priority" />{t('legend.priority')}</span>
+                  <span><i className="swatch stalled" />{t('legend.stalled')}</span>
+                </>
+              )}
+              {hud.overlay === 'height' && (
+                <>
+                  <span><i className="swatch low" />{t('legend.low')}</span>
+                  <span><i className="swatch mid" />{t('legend.mid')}</span>
+                  <span><i className="swatch high" />{t('legend.high')}</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {hud.tool === 'forest' && <p className="forest-hint glass">{t('tool.forest.hint')}</p>}
 
           {hud.tool === 'build' && (
             <div className="build-bar glass">
@@ -1184,6 +1260,19 @@ export function GameApp() {
                       {selectedTile && (
                         <div className="inspect">
                           <p>{t(`tile.${selectedTile.kind}` as MessageKey)}</p>
+                          {isReforestEligible(selectedTile) && (
+                            <button className="reforest-btn" onClick={() => dispatchReforest(selectedTile.x, selectedTile.y)}>{t('task.reforest')}</button>
+                          )}
+                          {selectedTile.feature && (
+                            <div className="feature-card">
+                              <strong>{selectedTile.discovered || selectedTile.feature === 'reef' || selectedTile.feature === 'turtle' || selectedTile.feature === 'fishery' ? t(`feature.${selectedTile.feature}` as MessageKey) : t('tile.hidden')}</strong>
+                              <p>{t(`feature.${selectedTile.feature}.role` as MessageKey)}</p>
+                              <p>{t('feature.status')}: {Math.round(selectedTile.featureHealth)}</p>
+                              <p className="muted">{t(`feature.${selectedTile.feature}.effect` as MessageKey)}</p>
+                              {selectedTile.feature === 'bat_cave' && selectedTile.featureHealth < 50 && <p className="warn">{t('feature.bat_cave.warn')}</p>}
+                              {selectedTile.feature === 'reef' && selectedTile.featureHealth < 55 && <p className="warn">{t('feature.reef.warn')}</p>}
+                            </div>
+                          )}
                           <p>{t('tile.health')}: {Math.round(selectedTile.forestHealth)}</p>
                           <p>{t('hud.biodiversity')}: {Math.round(selectedTile.biodiversity)}</p>
                           <p>{t('tile.pollution')}: {Math.round(selectedTile.pollution)}</p>
