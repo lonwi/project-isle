@@ -48,13 +48,29 @@ export type TaskKind =
   | 'build_trust'
   | 'negotiate_grant'
   | 'resolve_crisis'
+  | 'manage_poi'
+  | 'restore_poi'
 
 export type Priority = 'high' | 'normal' | 'low'
 export type Speed = 0 | 1 | 2 | 3
 export type OverlayMode = 'default' | 'ecology' | 'resources' | 'deposits' | 'height' | 'survey'
 export type HiddenSiteId = 'sanctuary' | 'orchids' | 'ruins' | 'rich_deposit'
-export type LandmarkId = 'waterfall' | 'bat_cave' | 'reef' | 'turtle' | 'fishery'
-export type DiscoveryId = HiddenSiteId | LandmarkId
+export type PoiKind =
+  | 'waterfall'
+  | 'bat_cave'
+  | 'turtle_beach'
+  | 'coral_reef'
+  | 'bauxite_pit'
+  | 'botanical_outpost'
+  | 'terrace_shrine'
+  | 'hot_springs'
+  | 'fishing_bank'
+export type LandmarkId = PoiKind
+export type DiscoveryId = HiddenSiteId | PoiKind
+export type PoiPhase = 'hidden' | 'discovered' | 'sanctuary' | 'eco_tourism' | 'exploitation' | 'degraded'
+export type PoiRegime = 'sanctuary' | 'eco_tourism' | 'exploitation'
+export type IslandEventKind = 'storm' | 'poaching' | 'oil_spill' | 'wildfire'
+export type EventResponse = 'engineer' | 'diplomat' | 'scout' | 'budget'
 export type CrisisKind = 'illicit_logging' | 'unrest' | 'cartel'
 export type CrisisChoice = 'social' | 'intervene' | 'compromise'
 export type WarehouseMode = 'internal' | 'export'
@@ -77,6 +93,9 @@ export type AlertKind =
   | 'crisis'
   | 'idle_reason'
   | 'survey'
+  | 'village_intel'
+  | 'poi_stress'
+  | 'island_event'
 
 export interface Vec2 {
   x: number
@@ -125,6 +144,7 @@ export interface AgentTask {
   x: number
   y: number
   buildingKind?: BuildingKind
+  regime?: PoiRegime
 }
 
 export interface Agent {
@@ -189,6 +209,27 @@ export interface CrisisState {
   tick: number
 }
 
+export interface PoiRecord {
+  id: string
+  kind: PoiKind
+  x: number
+  y: number
+  phase: PoiPhase
+  pressure: number
+  health: number
+  intel: boolean
+}
+
+export interface IslandEvent {
+  id: string
+  kind: IslandEventKind
+  x: number
+  y: number
+  cyclesLeft: number
+  window: number
+  phase: 'alert' | 'escalated'
+}
+
 export interface CycleStats {
   income: number
   upkeep: number
@@ -202,6 +243,7 @@ export interface CycleStats {
   wages: number
   hqUpkeep: number
   buildingUpkeep: number
+  poiIncome: number
 }
 
 export interface EligibleTile {
@@ -250,6 +292,10 @@ export interface SimState {
   freeForm: boolean
   sanctuaryFound: boolean
   discoveries: DiscoveryId[]
+  pois: PoiRecord[]
+  islandEvent: IslandEvent | null
+  eventCooldown: number
+  diplomatMediated: boolean
   nextId: number
   cycleProgress: number
   lastCycle: CycleStats
@@ -270,6 +316,7 @@ export interface DispatchRequest {
   x: number
   y: number
   buildingKind?: BuildingKind
+  regime?: PoiRegime
 }
 
 export interface MoveProfile {

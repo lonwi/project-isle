@@ -1,7 +1,9 @@
 import { LEGACY_SAVE_VERSION, SAVE_VERSION, START } from './constants.ts'
+import { refreshBuildingVision } from './fog.ts'
 import { placeLandmarks } from './mapgen.ts'
+import { migratePoiKind } from './poi.ts'
 import { startingRoster, wageFor } from './roster.ts'
-import type { Agent, AgentRole, Biome, Building, SimState, Tile, VillageStyle } from './types.ts'
+import type { Agent, AgentRole, Biome, Building, PoiRecord, SimState, Tile, VillageStyle } from './types.ts'
 
 const MIN_MAP = 16
 
@@ -22,6 +24,7 @@ export function deserializeState(raw: string): SimState {
 }
 
 export function migrateState(state: SimState): SimState {
+  const incomingVersion = state.version
   const inferred = inferSquareSize(state.tiles.length)
   const width = state.width || inferred
   const height = state.height || inferred
@@ -38,7 +41,7 @@ export function migrateState(state: SimState): SimState {
     if (!tile || tile.x !== x || tile.y !== y || typeof tile.kind !== 'string') {
       throw new Error('save.bad_map')
     }
-    migrateTile(tile)
+    migrateTile(tile, incomingVersion)
   }
   if (!state.tiles.some((tile) => tile.feature)) {
     const villages = state.buildings.filter((building) => building.kind === 'village').map((building) => ({ x: building.x, y: building.y }))
@@ -86,6 +89,7 @@ export function migrateState(state: SimState): SimState {
     wages: state.lastCycle?.wages ?? 0,
     hqUpkeep: state.lastCycle?.hqUpkeep ?? 0,
     buildingUpkeep: state.lastCycle?.buildingUpkeep ?? 0,
+    poiIncome: state.lastCycle?.poiIncome ?? 0,
   }
   state.pendingGrant = state.pendingGrant ?? 0
   state.lastOneTimeSpend = state.lastOneTimeSpend ?? 0
@@ -97,21 +101,63 @@ export function migrateState(state: SimState): SimState {
   }
   if (!Array.isArray(state.discoveries)) state.discoveries = []
   if (!Array.isArray(state.alerts)) state.alerts = []
+  state.discoveries = state.discoveries.map((id) => migratePoiKind(id) ?? id) as SimState['discoveries']
+  state.pois = Array.isArray(state.pois) ? state.pois : []
+  state.islandEvent = state.islandEvent ?? null
+  state.eventCooldown = state.eventCooldown ?? 8
+  state.diplomatMediated = Boolean(state.diplomatMediated)
+  if (state.pois.length === 0) state.pois = poisFromTiles(state, incomingVersion)
+  if (incomingVersion < 5) {
+    for (const tile of state.tiles) tile.explored = true
+  } else {
+    refreshBuildingVision(state)
+  }
+  for (const poi of state.pois) {
+    const tile = state.tiles[poi.y * width + poi.x]
+    if (!tile) continue
+    poi.kind = migratePoiKind(poi.kind) ?? poi.kind
+    if (tile.explored && poi.phase === 'hidden') poi.phase = 'discovered'
+    tile.discovered = poi.phase !== 'hidden'
+    tile.feature = poi.kind
+    tile.featureHealth = poi.health
+  }
   state.width = width
   state.height = height
   state.version = SAVE_VERSION
   return state
 }
 
-function migrateTile(tile: Tile): void {
-  tile.explored = true
+function poisFromTiles(state: SimState, version: number): PoiRecord[] {
+  const pois: PoiRecord[] = []
+  for (const tile of state.tiles) {
+    const kind = migratePoiKind(tile.feature)
+    if (!kind) continue
+    tile.feature = kind
+    const revealed = version < 5 ? Boolean(tile.discovered) || tile.feature === 'coral_reef' || tile.feature === 'turtle_beach' || tile.feature === 'fishing_bank' : tile.explored && tile.discovered
+    pois.push({
+      id: `poi-${kind}-${tile.x}-${tile.y}`,
+      kind,
+      x: tile.x,
+      y: tile.y,
+      phase: revealed ? 'discovered' : 'hidden',
+      pressure: 0,
+      health: tile.featureHealth || 80,
+      intel: false,
+    })
+    tile.discovered = revealed
+  }
+  return pois
+}
+
+function migrateTile(tile: Tile, version: number): void {
+  tile.explored = version < 5 ? true : Boolean(tile.explored)
   tile.biome = tile.biome ?? biomeFromKind(tile)
   tile.deposit = tile.deposit ?? (tile.timber > 0 ? 'timber' : null)
   tile.depositAmount = tile.depositAmount ?? (tile.deposit === 'timber' ? tile.timber : 0)
   tile.surveyed = tile.surveyed ?? false
   tile.hiddenSite = tile.hiddenSite ?? null
   tile.discovered = Boolean(tile.discovered)
-  tile.feature = tile.feature ?? null
+  tile.feature = migratePoiKind(tile.feature)
   tile.featureHealth = tile.featureHealth ?? (tile.feature ? 80 : 0)
 }
 

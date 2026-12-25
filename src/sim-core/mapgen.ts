@@ -1,5 +1,6 @@
 import { fbm, hash2, mulberry32 } from './rng.ts'
 import { gridHeight, gridWidth, idx, isLand, tileAt } from './pathfinding.ts'
+import { applyStartingFog } from './fog.ts'
 import type { Biome, Building, DepositKind, HiddenSiteId, LandmarkId, Tile, TileKind, VillageStyle } from './types.ts'
 
 export interface GeneratedIsland {
@@ -51,7 +52,7 @@ export function generateIsland(seed: number, size = 96): GeneratedIsland {
         pollution: 0,
         timber: 0,
         timberMax: 0,
-        explored: true,
+        explored: false,
         hiddenSite: null,
         discovered: false,
         deposit: null,
@@ -85,7 +86,7 @@ export function generateIsland(seed: number, size = 96): GeneratedIsland {
   paintBiomes(tiles)
   placeDeposits(tiles, seed)
   placeLandmarks(tiles, seed, villages)
-  for (const tile of tiles) tile.explored = true
+  applyStartingFog(tiles, hq, home)
 
   const buildings: Building[] = [
     makeBuilding('hq-1', 'hq', hq.x, hq.y),
@@ -556,8 +557,8 @@ export function placeLandmarks(tiles: Tile[], seed: number, villages: { x: numbe
     tile.feature = feature
     tile.featureHealth = health
     if (discovered) tile.discovered = true
-    if (feature === 'waterfall' || feature === 'bat_cave' || feature === 'reef' || feature === 'turtle') {
-      tile.biodiversity = Math.max(tile.biodiversity, feature === 'reef' ? 78 : 86)
+    if (feature === 'waterfall' || feature === 'bat_cave' || feature === 'coral_reef' || feature === 'turtle_beach') {
+      tile.biodiversity = Math.max(tile.biodiversity, feature === 'coral_reef' ? 78 : 86)
     }
     placed.push({ x: tile.x, y: tile.y })
     return true
@@ -607,7 +608,7 @@ export function placeLandmarks(tiles: Tile[], seed: number, villages: { x: numbe
   for (const tile of reefSpots) {
     if (reefs >= 6) break
     if (!farEnough(tile, 5)) continue
-    if (mark(tile, 'reef', true, 90)) reefs++
+    if (mark(tile, 'coral_reef', false, 90)) reefs++
   }
 
   const turtleSpots = tiles
@@ -617,7 +618,7 @@ export function placeLandmarks(tiles: Tile[], seed: number, villages: { x: numbe
   for (const tile of turtleSpots) {
     if (turtles >= 3) break
     if (!farEnough(tile, 6)) continue
-    if (mark(tile, 'turtle', true, 86)) turtles++
+    if (mark(tile, 'turtle_beach', false, 86)) turtles++
   }
 
   const fisherySpots = tiles
@@ -631,8 +632,27 @@ export function placeLandmarks(tiles: Tile[], seed: number, villages: { x: numbe
   for (const tile of fisherySpots) {
     if (fisheries >= 3) break
     if (!farEnough(tile, 6)) continue
-    if (mark(tile, 'fishery', true, 82)) fisheries++
+    if (mark(tile, 'fishing_bank', false, 82)) fisheries++
   }
+
+  const rockSpots = tiles
+    .filter((tile) => (tile.kind === 'rock' || tile.elevation >= 2) && !tile.hiddenSite && tile.kind !== 'ocean' && tile.kind !== 'river' && !tile.feature)
+    .sort((a, b) => hash2(a.x, a.y, seed + 251) - hash2(b.x, b.y, seed + 251))
+  const bauxite = rockSpots.find((tile) => farEnough(tile, 6))
+  if (bauxite) mark(bauxite, 'bauxite_pit', false, 70)
+  const springs = rockSpots.find((tile) => farEnough(tile, 6) && tile !== bauxite)
+  if (springs) mark(springs, 'hot_springs', false, 84)
+
+  const jungleSpots = tiles
+    .filter((tile) => (tile.kind === 'jungle' || tile.kind === 'forest') && !tile.hiddenSite && !tile.feature)
+    .sort((a, b) => hash2(a.x, a.y, seed + 261) - hash2(b.x, b.y, seed + 261))
+  const outpost = jungleSpots.find((tile) => farEnough(tile, 6))
+  if (outpost) mark(outpost, 'botanical_outpost', false, 88)
+  const shrine = tiles
+    .filter((tile) => (tile.kind === 'jungle' || tile.elevation >= 2) && tile.kind !== 'ocean' && tile.kind !== 'river' && !tile.hiddenSite && !tile.feature)
+    .sort((a, b) => hash2(a.x, a.y, seed + 271) - hash2(b.x, b.y, seed + 271))
+    .find((tile) => farEnough(tile, 6))
+  if (shrine) mark(shrine, 'terrace_shrine', false, 90)
 }
 
 export function revealAround(tiles: Tile[], x: number, y: number, radius: number): void {
