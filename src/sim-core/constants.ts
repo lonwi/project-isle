@@ -2,6 +2,7 @@ import { GAME_CONFIG } from '../config.ts'
 
 export const MAP_W = GAME_CONFIG.mapWidth
 export const MAP_H = GAME_CONFIG.mapHeight
+/** Real-time length of one simulation tick at 1×. 2× and 3× scale from this baseline. */
 export const TICK_MS = GAME_CONFIG.tickMs
 export const CYCLE_TICKS = GAME_CONFIG.cycleTicks
 export const MAX_QUEUE = GAME_CONFIG.maxQueue

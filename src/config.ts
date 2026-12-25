@@ -13,7 +13,7 @@ export const GAME_CONFIG = {
     medium: 96,
     large: 128,
   },
-  tickMs: 100,
+  tickMs: 200,
   cycleTicks: 40,
   maxQueue: 3,
   maxDpr: 2,
