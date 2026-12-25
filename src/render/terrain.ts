@@ -267,8 +267,8 @@ function sampleIsland(
     b = lerp(b, 148, mouth * 0.08)
   }
 
-  if (toOcean < 1.85 && land > 0.46) {
-    const beach = clamp(1.7 - toOcean, 0, 1)
+  if (toOcean < 2.15 && land > 0.38) {
+    const beach = clamp(2.05 - toOcean, 0, 1)
     if (ground) {
       const sand = sampleGround(ground.sand, sx, sy, state.seed + 5)
       r = lerp(r, sand.r, beach * 0.84)
@@ -286,6 +286,11 @@ function sampleIsland(
       b = lerp(b, 112, wet)
     }
   }
+
+  const mottle = (n - 0.5) * 9 + (n2 - 0.5) * 5
+  r += mottle
+  g += mottle * 0.82
+  b += mottle * 0.45
 
   const yard = yardWeight(state, fx, fy)
   if (yard > 0.02) {
@@ -370,8 +375,8 @@ function blendTexturedTerrain(
   sx: number,
   sy: number,
 ): { r: number; g: number; b: number } {
-  const warpX = (fbm(sx * 0.012, sy * 0.014, state.seed + 21) - 0.5) * 1.15
-  const warpY = (fbm(sx * 0.013, sy * 0.011, state.seed + 34) - 0.5) * 1.15
+  const warpX = (fbm(sx * 0.012, sy * 0.014, state.seed + 21) - 0.5) * 1.55
+  const warpY = (fbm(sx * 0.013, sy * 0.011, state.seed + 34) - 0.5) * 1.55
   const wx0 = Math.floor(x0 + tx + warpX)
   const wy0 = Math.floor(y0 + ty + warpY)
   const wtx = x0 + tx + warpX - wx0
@@ -414,8 +419,9 @@ function canopyShade(tile: Tile): number {
 }
 
 function terrainWeights(tile: Tile): { grass: number; sand: number; dirt: number; rock: number } {
-  if (tile.kind === 'sand') return { grass: 0.08, sand: 0.92, dirt: 0, rock: 0 }
-  if (tile.kind === 'clearing') return { grass: 0.12, sand: 0.08, dirt: 0.8, rock: 0 }
+  if (tile.kind === 'sand') return { grass: 0.06, sand: 0.94, dirt: 0, rock: 0 }
+  if (tile.kind === 'clearing') return { grass: 0.08, sand: 0.1, dirt: 0.82, rock: 0 }
+  if (tile.kind === 'grass') return { grass: 0.92, sand: 0.02, dirt: 0.06, rock: 0 }
   if (tile.kind === 'rock' || tile.biome === 'montane') return { grass: 0.18, sand: 0, dirt: 0.08, rock: 0.74 }
   if (tile.kind === 'river') return { grass: 0.2, sand: 0.35, dirt: 0.1, rock: 0.35 }
   if (tile.kind === 'ocean') return { grass: 0, sand: 1, dirt: 0, rock: 0 }
@@ -463,7 +469,7 @@ function terrainColor(tile: Tile): { r: number; g: number; b: number } {
     case 'sand':
       return { r: 226, g: 204, b: 150 }
     case 'grass':
-      return { r: 118, g: 164, b: 74 }
+      return { r: 132, g: 178, b: 78 }
     case 'forest':
       return { r: 62, g: 118, b: 58 }
     case 'jungle':
@@ -471,7 +477,7 @@ function terrainColor(tile: Tile): { r: number; g: number; b: number } {
     case 'rock':
       return { r: 138, g: 132, b: 118 }
     case 'clearing':
-      return { r: 168, g: 132, b: 78 }
+      return { r: 186, g: 148, b: 86 }
     case 'river':
       return { r: 46, g: 158, b: 160 }
     default:
@@ -619,9 +625,21 @@ function paintGroundDetails(
     const x = (pos.sx - originX) * scale
     const y = (pos.sy - originY) * scale
     const roll = hash2(tile.x, tile.y, state.seed + 70)
+    if (tile.kind === 'clearing') {
+      ctx.fillStyle = 'rgba(92, 64, 36, 0.42)'
+      ctx.beginPath()
+      ctx.ellipse(x, y + 1 * scale, 3.4 * scale, 1.5 * scale, 0.2, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(120, 86, 42, 0.5)'
+      ctx.lineWidth = Math.max(0.8, 1.2 * scale)
+      ctx.beginPath()
+      ctx.moveTo(x - 2 * scale, y)
+      ctx.lineTo(x + 1.4 * scale, y - 4.2 * scale)
+      ctx.stroke()
+    }
     if ((tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'forest') && roll > 0.38) {
       const tufts = 2 + Math.floor(hash2(tile.y, tile.x, state.seed + 71) * 3)
-      ctx.strokeStyle = tile.kind === 'clearing' ? 'rgba(92, 78, 42, 0.28)' : 'rgba(58, 96, 42, 0.34)'
+      ctx.strokeStyle = tile.kind === 'clearing' ? 'rgba(120, 96, 48, 0.32)' : tile.kind === 'grass' ? 'rgba(72, 128, 48, 0.42)' : 'rgba(58, 96, 42, 0.34)'
       ctx.lineWidth = Math.max(0.7, 1.15 * scale)
       ctx.lineCap = 'round'
       for (let i = 0; i < tufts; i++) {
@@ -780,6 +798,8 @@ const OCEAN_TILE: Tile = {
   depositAmount: 0,
   surveyed: false,
   variant: 0,
+  feature: null,
+  featureHealth: 0,
 }
 
 function neighbors(state: SimState, tile: Tile): Tile[] {

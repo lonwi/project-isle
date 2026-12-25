@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildingSpriteId, depositSpriteId, floraForTile, hiddenSiteSpriteId } from './spriteMap.ts'
+import { buildingSpriteId, buildingWorldWidth, depositSpriteId, floraForTile, hiddenSiteSpriteId } from './spriteMap.ts'
 import type { Tile } from '../sim-core/types.ts'
 
 function tile(partial: Partial<Tile>): Tile {
@@ -21,6 +21,8 @@ function tile(partial: Partial<Tile>): Tile {
     depositAmount: 0,
     surveyed: false,
     variant: 1,
+    feature: null,
+    featureHealth: 0,
     ...partial,
   }
 }
@@ -37,6 +39,9 @@ describe('v0.4 sprite mapping', () => {
     expect(depositSpriteId('oil')).toBe('deposit_oil')
     expect(hiddenSiteSpriteId('sanctuary')).toBe('ruin_sanctuary')
     expect(hiddenSiteSpriteId('ruins')).toBe('ruin_sanctuary')
+    expect(buildingWorldWidth('hq_compound')).toBeLessThan(140)
+    expect(buildingWorldWidth('village_huts')).toBeLessThan(130)
+    expect(buildingWorldWidth('mine_site')).toBeLessThan(110)
   })
 
   it('places biome flora with scale jitter inside the requested range', () => {

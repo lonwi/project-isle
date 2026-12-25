@@ -46,15 +46,15 @@ const BUILDING_SPRITES: Partial<Record<BuildingKind, SpriteId>> = {
 }
 
 const BUILDING_WIDTH: Partial<Record<SpriteId, number>> = {
-  hq_compound: 168,
-  village_huts: 158,
-  logging_camp: 146,
-  eco_lodge: 140,
-  ranger_station: 86,
-  sawmill: 144,
-  warehouse: 138,
-  mine_site: 132,
-  jetty_canoe: 92,
+  hq_compound: 131,
+  village_huts: 123,
+  logging_camp: 114,
+  eco_lodge: 109,
+  ranger_station: 67,
+  sawmill: 112,
+  warehouse: 108,
+  mine_site: 103,
+  jetty_canoe: 72,
 }
 
 export function buildingSpriteId(kind: BuildingKind): SpriteId | null {
@@ -164,14 +164,40 @@ export function floraForTile(tile: Tile, seed: number, dense: boolean): SpritePl
   }
 
   if (tile.kind === 'clearing') {
-    if (roll > 0.7) {
+    if (roll > 0.42) {
       out.push({
         id: 'undergrowth_fern',
-        scale: (32 / 220) * jitter,
+        scale: (26 / 220) * jitter,
         flip,
         ox,
         oy: oy + 4,
-        tint: 0xf0e2c4,
+        tint: 0xe8d2a4,
+        shadow: 0.16,
+      })
+    }
+    if (hash2(tile.x, tile.y, seed + 48) > 0.55) {
+      out.push({
+        id: 'tree_flowering',
+        scale: (34 / 220) * jitter,
+        flip: !flip,
+        ox: ox + 10,
+        oy: oy - 2,
+        tint: 0xf4e6c0,
+        shadow: 0.14,
+      })
+    }
+    return out
+  }
+
+  if (tile.kind === 'grass') {
+    if (roll > 0.58) {
+      out.push({
+        id: 'undergrowth_fern',
+        scale: (34 / 220) * jitter,
+        flip,
+        ox,
+        oy: oy + 3,
+        tint: 0xd8f0b0,
         shadow: 0.16,
       })
     }

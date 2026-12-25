@@ -39,6 +39,7 @@ export interface RenderUi {
   eligible: EligibleTile[]
   hover: { x: number; y: number } | null
   guideTiles?: { x: number; y: number }[]
+  reforestMarks?: { x: number; y: number; elevation?: number }[]
   buildPreview?: BuildPreview | null
   reasonLabel?: string | null
 }
@@ -102,6 +103,13 @@ export class GameRenderer {
   private foamSprites: Sprite[] = []
   private rippleSprites: Sprite[] = []
   private clouds: Graphics[] = []
+  private cloudShadows: Graphics[] = []
+  private waterAnim = new Graphics()
+  private landmarkAnims: { gfx: Graphics; x: number; y: number; kind: string }[] = []
+  private marineLife: Graphics[] = []
+  private atmosphereTime = 0
+  private coastTiles: { x: number; y: number }[] = []
+  private riverTiles: { x: number; y: number }[] = []
   private lastGroundKey = ''
   private lastHighlightKey = ''
   private lastOverlayKey = ''
@@ -159,6 +167,7 @@ export class GameRenderer {
     this.ghostLabel.anchor.set(0, 0.5)
     this.ghostLabel.visible = false
     this.sites.addChild(this.ghostFoot, this.ghost, this.ghostStroke, this.ghostLabel, this.siteGfx)
+    this.waterFx.addChild(this.waterAnim)
     this.world.addChild(this.ground, this.waterFx, this.objects, this.highlights, this.sites, this.agentFx, this.overlayLayer, this.fx)
     this.app.stage.addChild(this.world)
     this.bindInput()
@@ -195,6 +204,7 @@ export class GameRenderer {
 
   frame(state: SimState, ui: RenderUi, dt: number): void {
     this.time += dt
+    if (state.speed > 0) this.atmosphereTime += dt
     this.mapW = state.width
     this.mapH = state.height
     this.elevations = state.tiles.map((tile) => tile.elevation)
@@ -561,6 +571,8 @@ export class GameRenderer {
       this.chunkTextures.delete(id)
     }
     this.rebuildFoam(baked.coast)
+    this.coastTiles = baked.coast
+    this.riverTiles = state.tiles.filter((tile) => tile.kind === 'river').map((tile) => ({ x: tile.x, y: tile.y }))
   }
 
   private pointerDistance(): number {
@@ -608,11 +620,12 @@ export class GameRenderer {
 
   private syncObjects(state: SimState, overlay: OverlayMode): void {
     if (!this.atlas) return
-    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}:${overlay}:${state.tiles.filter((tile) => tile.surveyed).length}:${state.agents.map((agent) => `${agent.id}:${agent.catalogId}`).join(',')}`
+    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}:${overlay}:${state.tiles.filter((tile) => tile.surveyed).length}:${state.tiles.filter((tile) => tile.feature).map((tile) => `${tile.feature}${Math.round(tile.featureHealth)}`).join(',')}:${state.agents.map((agent) => `${agent.id}:${agent.catalogId}`).join(',')}`
     if (key !== this.lastBuildingKey) {
       this.clearLayer(this.objects)
       this.agentVisuals.clear()
       this.decorSprites = []
+      this.landmarkAnims = []
       this.placeDecor(state, overlay)
       for (const building of state.buildings) {
         const tile = state.tiles[building.y * state.width + building.x]
@@ -640,6 +653,7 @@ export class GameRenderer {
         const sprite = new Sprite(tex)
         sprite.anchor.set(0.5, 0.86)
         sprite.position.set(pos.sx, pos.sy + 8)
+        sprite.scale.set(building.kind === 'road' ? 1 : 0.78)
         sprite.zIndex = pos.sy
         if (building.kind === 'road') sprite.alpha = 0.9
         this.objects.addChild(sprite)
@@ -902,8 +916,13 @@ export class GameRenderer {
     }
     const dense = state.width >= 96
     for (const tile of state.tiles) {
-      if (occupied.has(`${tile.x},${tile.y}`)) continue
+      const blocked = occupied.has(`${tile.x},${tile.y}`)
+      if (blocked && !tile.feature) continue
       const pos = isoToScreen(tile.x, tile.y, tile.elevation)
+      if (blocked && tile.feature) {
+        this.placeLandmark(tile, pos.sx, pos.sy)
+        continue
+      }
       if (this.pack) {
         for (const flora of floraForTile(tile, state.seed, dense)) {
           this.placePackedSprite(flora.id, pos.sx + flora.ox, pos.sy + flora.oy, flora.scale, flora.flip, flora.tint, flora.shadow, tile.x, tile.y, flora.id === 'undergrowth_fern')
@@ -922,6 +941,7 @@ export class GameRenderer {
         if ((tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) || (tile.discovered && tile.hiddenSite)) {
           this.placeDiscoveryPin(tile, pos.sx, pos.sy)
         }
+        if (tile.feature) this.placeLandmark(tile, pos.sx, pos.sy)
         continue
       }
       const forested = tile.kind === 'forest' || tile.kind === 'jungle'
@@ -952,6 +972,7 @@ export class GameRenderer {
       if ((tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) || (tile.discovered && tile.hiddenSite)) {
         this.placeDiscoveryPin(tile, pos.sx, pos.sy)
       }
+      if (tile.feature) this.placeLandmark(tile, pos.sx, pos.sy)
     }
   }
 
@@ -1023,32 +1044,62 @@ export class GameRenderer {
       .find((tile) => tile && (tile.kind === 'ocean' || tile.kind === 'river'))
     if (!water) return
     const pos = isoToScreen(water.x, water.y, 0)
-    this.placePackedSprite('jetty_canoe', pos.sx, pos.sy + 4, 86 / 240, water.x < x, 0xffffff, 0.22, water.x, water.y, false)
+    this.placePackedSprite('jetty_canoe', pos.sx, pos.sy + 4, 67 / 240, water.x < x, 0xffffff, 0.22, water.x, water.y, false)
   }
 
   private ensureClouds(): void {
     if (this.clouds.length > 0) return
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
+      const shadow = new Graphics()
+      shadow.ellipse(0, 0, 78 + i * 18, 22 + i * 4)
+      shadow.fill({ color: 0x102018, alpha: 0.08 })
+      this.fx.addChild(shadow)
+      this.cloudShadows.push(shadow)
       const cloud = new Graphics()
-      cloud.ellipse(0, 0, 90 + i * 24, 28 + i * 6)
-      cloud.fill({ color: 0x102018, alpha: 0.1 })
+      cloud.ellipse(-18, 2, 46 + i * 10, 16 + i * 3)
+      cloud.ellipse(16, -2, 52 + i * 8, 18 + i * 3)
+      cloud.ellipse(0, 4, 38 + i * 6, 14)
+      cloud.fill({ color: 0xf4f7f2, alpha: 0.22 })
       this.fx.addChild(cloud)
       this.clouds.push(cloud)
+    }
+    if (this.marineLife.length === 0) {
+      for (let i = 0; i < 5; i++) {
+        const life = new Graphics()
+        this.fx.addChild(life)
+        this.marineLife.push(life)
+      }
     }
   }
 
   private syncHighlights(ui: RenderUi): void {
     if (!this.atlas) return
     const guide = ui.guideTiles ?? []
-    const highlightKey = `${ui.hover?.x ?? ''},${ui.hover?.y ?? ''}:${ui.eligible.filter((t) => t.reachable).map((t) => `${t.x},${t.y}`).join(';')}:${guide.map((t) => `${t.x},${t.y}`).join(';')}:${ui.buildPreview?.kind ?? ''}`
+    const reforest = ui.reforestMarks ?? []
+    const highlightKey = `${ui.hover?.x ?? ''},${ui.hover?.y ?? ''}:${ui.eligible.filter((t) => t.reachable).map((t) => `${t.x},${t.y}`).join(';')}:${guide.map((t) => `${t.x},${t.y}`).join(';')}:${reforest.map((t) => `${t.x},${t.y}`).join(';')}:${ui.buildPreview?.kind ?? ''}`
     if (highlightKey === this.lastHighlightKey) return
     this.lastHighlightKey = highlightKey
     this.clearLayer(this.highlights)
     if (ui.buildPreview) return
     const marked = new Set<string>()
+    for (const tile of reforest) {
+      const key = `r:${tile.x},${tile.y}`
+      if (marked.has(key)) continue
+      marked.add(key)
+      const pos = isoToScreen(tile.x, tile.y, tile.elevation ?? 0)
+      const g = new Graphics()
+      this.drawDiamond(g, pos.sx, pos.sy, 0x3dcc8a, 0.22, 0x9dffd0, 1, 3.1)
+      g.circle(pos.sx, pos.sy - 26, 5.4)
+      g.fill({ color: 0x9dffd0, alpha: 0.98 })
+      g.stroke({ width: 1.4, color: 0x0d3a28, alpha: 0.9 })
+      g.moveTo(pos.sx, pos.sy - 32)
+      g.lineTo(pos.sx, pos.sy - 20)
+      g.stroke({ width: 1.6, color: 0x1f7a4a, alpha: 0.95 })
+      this.highlights.addChild(g)
+    }
     for (const tile of [...ui.eligible.filter((t) => t.reachable), ...guide]) {
       const key = `${tile.x},${tile.y}`
-      if (marked.has(key)) continue
+      if (marked.has(key) || marked.has(`r:${key}`)) continue
       marked.add(key)
       const pos = isoToScreen(tile.x, tile.y, 0)
       const g = new Graphics()
@@ -1261,7 +1312,7 @@ export class GameRenderer {
       item.sprite.visible = onScreen && !covered && !(hideSmall && small && !item.pin)
     }
     for (const child of this.highlights.children) {
-      child.visible = this.worldOnScreen(child.x, child.y)
+      child.visible = true
     }
   }
 
@@ -1285,20 +1336,155 @@ export class GameRenderer {
   }
 
   private animateAtmosphere(): void {
-    const pulse = 0.22 + Math.sin(this.time * 1.5) * 0.08
+    const t = this.atmosphereTime
+    const pulse = 0.22 + Math.sin(t * 1.5) * 0.08
     for (const sprite of this.foamSprites) {
       sprite.alpha = pulse
-      sprite.y += Math.sin(this.time * 1.2 + sprite.x * 0.02) * 0.02
+      sprite.y += Math.sin(t * 1.2 + sprite.x * 0.02) * 0.02
     }
     this.rippleSprites.forEach((sprite, i) => {
-      sprite.alpha = 0.1 + Math.sin(this.time * 1.8 + i) * 0.08
-      sprite.x += Math.sin(this.time * 0.7 + i) * 0.04
+      sprite.alpha = 0.1 + Math.sin(t * 1.8 + i) * 0.08
+      sprite.x += Math.sin(t * 0.7 + i) * 0.04
     })
+    this.drawWaterMotion(t)
     this.clouds.forEach((cloud, i) => {
       const span = Math.max(this.mapW, this.mapH) * TILE_W
-      cloud.x = ((this.time * (12 + i * 5) + i * 180) % (span + 200)) - span / 2
-      cloud.y = 40 + i * 70 + Math.sin(this.time * 0.3 + i) * 10
+      const x = ((t * (10 + i * 4) + i * 180) % (span + 240)) - span / 2
+      const y = 36 + i * 64 + Math.sin(t * 0.3 + i) * 10
+      cloud.x = x
+      cloud.y = y
+      const shadow = this.cloudShadows[i]
+      if (shadow) {
+        shadow.x = x + 18
+        shadow.y = y + 46
+      }
     })
+    this.landmarkAnims.forEach((item, i) => {
+      if (item.kind === 'waterfall') {
+        item.gfx.alpha = 0.72 + Math.sin(t * 4 + i) * 0.18
+        item.gfx.y = Math.sin(t * 3 + i) * 0.6
+      } else if (item.kind === 'bat_cave') {
+        item.gfx.alpha = 0.35 + Math.max(0, Math.sin(t * 2.2 + i)) * 0.55
+        item.gfx.x = Math.sin(t * 3.4 + i) * 3
+      } else if (item.kind === 'turtle' || item.kind === 'fishery' || item.kind === 'reef') {
+        item.gfx.alpha = 0.7 + Math.sin(t * 1.6 + i) * 0.18
+      }
+    })
+    this.drawMarineLife(t)
+  }
+
+  private drawWaterMotion(t: number): void {
+    this.waterAnim.clear()
+    const coast = this.coastTiles.slice(0, 48)
+    for (let i = 0; i < coast.length; i++) {
+      const tile = coast[i]
+      const pos = isoToScreen(tile.x, tile.y, 0)
+      const lap = Math.sin(t * 1.7 + i * 0.6) * 3
+      this.waterAnim.moveTo(pos.sx - 16, pos.sy + 8 + lap)
+      this.waterAnim.quadraticCurveTo(pos.sx, pos.sy + 12 + lap, pos.sx + 16, pos.sy + 8 + lap)
+      this.waterAnim.stroke({ width: 1.4, color: 0xf4fffb, alpha: 0.28 + Math.sin(t * 2 + i) * 0.1 })
+    }
+    const rivers = this.riverTiles.filter((_, i) => i % 2 === 0).slice(0, 40)
+    for (let i = 0; i < rivers.length; i++) {
+      const tile = rivers[i]
+      const pos = isoToScreen(tile.x, tile.y, 0)
+      const flow = ((t * 18 + i * 7) % 16) - 8
+      this.waterAnim.circle(pos.sx + flow * 0.4, pos.sy + flow * 0.2, 1.3)
+      this.waterAnim.fill({ color: 0xd8fff8, alpha: 0.45 })
+    }
+    for (let i = 0; i < Math.min(12, coast.length); i++) {
+      const tile = coast[i]
+      const pos = isoToScreen(tile.x, tile.y, 0)
+      const drift = Math.sin(t * 1.1 + i) * 10
+      this.waterAnim.moveTo(pos.sx - 14 + drift, pos.sy + 18)
+      this.waterAnim.lineTo(pos.sx + 10 + drift, pos.sy + 21)
+      this.waterAnim.stroke({ width: 1.1, color: 0xb8fff4, alpha: 0.18 })
+    }
+  }
+
+  private drawMarineLife(t: number): void {
+    if (this.marineLife.length === 0 || this.coastTiles.length === 0) return
+    this.marineLife.forEach((life, i) => {
+      life.clear()
+      const tile = this.coastTiles[(i * 11) % this.coastTiles.length]
+      const pos = isoToScreen(tile.x, tile.y, 0)
+      if (i % 3 === 0) {
+        const swim = Math.sin(t * 0.7 + i) * 18
+        life.ellipse(pos.sx + 22 + swim, pos.sy + 16, 7, 2.4)
+        life.fill({ color: 0x2f6a58, alpha: 0.55 })
+        life.moveTo(pos.sx + 28 + swim, pos.sy + 14)
+        life.lineTo(pos.sx + 32 + swim, pos.sy + 10)
+        life.stroke({ width: 1.2, color: 0x2f6a58, alpha: 0.55 })
+      } else if (i % 3 === 1) {
+        const fly = ((t * 16 + i * 40) % 80) - 40
+        life.moveTo(pos.sx + fly, pos.sy - 28)
+        life.lineTo(pos.sx + fly + 6, pos.sy - 32)
+        life.lineTo(pos.sx + fly + 12, pos.sy - 28)
+        life.stroke({ width: 1.3, color: 0xf4efe0, alpha: 0.7 })
+      } else {
+        life.ellipse(pos.sx - 10, pos.sy + 10, 8, 3.2)
+        life.fill({ color: 0x3a8a62, alpha: 0.28 + Math.sin(t + i) * 0.08 })
+      }
+    })
+  }
+
+  private placeLandmark(tile: Tile, sx: number, sy: number): void {
+    const g = new Graphics()
+    const health = tile.featureHealth / 100
+    if (tile.feature === 'waterfall') {
+      g.moveTo(sx - 10, sy - 42)
+      g.lineTo(sx - 7, sy + 6)
+      g.lineTo(sx + 8, sy + 6)
+      g.lineTo(sx + 11, sy - 42)
+      g.closePath()
+      g.fill({ color: 0xd8f6ff, alpha: 0.88 })
+      g.ellipse(sx, sy + 8, 18, 7)
+      g.fill({ color: 0xe8fbff, alpha: 0.5 })
+      for (let i = 0; i < 6; i++) {
+        g.circle(sx - 6 + i * 3, sy - 10 - i * 4, 2.1)
+        g.fill({ color: 0xffffff, alpha: 0.62 })
+      }
+    } else if (tile.feature === 'bat_cave') {
+      g.ellipse(sx, sy - 6, 20, 13)
+      g.fill({ color: 0x1a2218, alpha: 0.92 })
+      g.ellipse(sx, sy - 12, 22, 8)
+      g.fill({ color: 0x3d5a38, alpha: 0.78 })
+      g.moveTo(sx - 12, sy - 14)
+      g.quadraticCurveTo(sx - 3, sy - 24, sx + 3, sy - 14)
+      g.quadraticCurveTo(sx + 12, sy - 24, sx + 18, sy - 13)
+      g.stroke({ width: 1.6, color: 0x1a1814, alpha: 0.88 })
+    } else if (tile.feature === 'reef') {
+      g.ellipse(sx, sy + 4, 24, 11)
+      g.fill({ color: 0x3ec6b8, alpha: 0.28 })
+      const colors = [0xff7a6a, 0xf0c35a, 0x6ad0c4, 0xe08ad0, 0xff9a4a]
+      for (let i = 0; i < 8; i++) {
+        g.circle(sx - 16 + (i % 4) * 9, sy + (i < 4 ? 0 : 7), 5.2 + (i % 3))
+        g.fill({ color: colors[i % colors.length], alpha: 0.72 + health * 0.22 })
+      }
+    } else if (tile.feature === 'turtle') {
+      g.ellipse(sx - 8, sy + 5, 7, 2.6)
+      g.fill({ color: 0xc8b48a, alpha: 0.7 })
+      g.ellipse(sx + 5, sy + 8, 6, 2.2)
+      g.fill({ color: 0xc8b48a, alpha: 0.6 })
+      g.ellipse(sx + 16, sy + 12, 9, 4)
+      g.fill({ color: 0x3f7a52, alpha: 0.82 })
+      g.circle(sx + 24, sy + 11, 2.4)
+      g.fill({ color: 0x2f5a3c, alpha: 0.82 })
+    } else if (tile.feature === 'fishery') {
+      g.ellipse(sx, sy + 4, 20, 8)
+      g.stroke({ width: 1.8, color: 0xd8fff4, alpha: 0.7 })
+      g.ellipse(sx, sy + 4, 11, 4.4)
+      g.stroke({ width: 1.3, color: 0xf4efe0, alpha: 0.5 })
+      g.moveTo(sx + 18, sy + 10)
+      g.lineTo(sx + 34, sy + 7)
+      g.lineTo(sx + 31, sy + 14)
+      g.closePath()
+      g.fill({ color: 0x8a5a32, alpha: 0.92 })
+    }
+    g.zIndex = sy + 2
+    this.objects.addChild(g)
+    this.decorSprites.push({ sprite: g, x: tile.x, y: tile.y })
+    this.landmarkAnims.push({ gfx: g, x: tile.x, y: tile.y, kind: tile.feature ?? '' })
   }
 }
 
