@@ -277,6 +277,7 @@ export class GameRenderer {
     this.camera.tx = this.app.screen.width / 2 - center.sx * this.camera.tz
     this.camera.ty = this.app.screen.height / 2 - center.sy * this.camera.tz
     this.clampCamera()
+    this.snapCamera()
   }
 
   getCameraView(): CameraView {
@@ -924,7 +925,9 @@ export class GameRenderer {
         continue
       }
       if (this.pack) {
+        const openLandmark = tile.feature === 'waterfall' || tile.feature === 'bat_cave'
         for (const flora of floraForTile(tile, state.seed, dense)) {
+          if (openLandmark && flora.id !== 'undergrowth_fern') continue
           this.placePackedSprite(flora.id, pos.sx + flora.ox, pos.sy + flora.oy, flora.scale, flora.flip, flora.tint, flora.shadow, tile.x, tile.y, flora.id === 'undergrowth_fern')
         }
         if (tile.kind === 'river' && hash2(tile.x, tile.y, state.seed + 55) > 0.9) {
@@ -945,7 +948,7 @@ export class GameRenderer {
         continue
       }
       const forested = tile.kind === 'forest' || tile.kind === 'jungle'
-      if (forested) {
+      if (forested && tile.feature !== 'bat_cave' && tile.feature !== 'waterfall') {
         const tall = hash2(tile.x, tile.y, state.seed + 3) > (state.width >= 96 ? 0.74 : 0.66)
         if (tall) {
           const ox = (hash2(tile.x, tile.y, state.seed + 9) - 0.5) * 18
@@ -1432,27 +1435,52 @@ export class GameRenderer {
     const g = new Graphics()
     const health = tile.featureHealth / 100
     if (tile.feature === 'waterfall') {
-      g.moveTo(sx - 10, sy - 42)
-      g.lineTo(sx - 7, sy + 6)
-      g.lineTo(sx + 8, sy + 6)
-      g.lineTo(sx + 11, sy - 42)
+      g.moveTo(sx - 22, sy - 8)
+      g.lineTo(sx - 16, sy - 78)
+      g.lineTo(sx + 18, sy - 74)
+      g.lineTo(sx + 24, sy - 4)
       g.closePath()
-      g.fill({ color: 0xd8f6ff, alpha: 0.88 })
-      g.ellipse(sx, sy + 8, 18, 7)
-      g.fill({ color: 0xe8fbff, alpha: 0.5 })
-      for (let i = 0; i < 6; i++) {
-        g.circle(sx - 6 + i * 3, sy - 10 - i * 4, 2.1)
-        g.fill({ color: 0xffffff, alpha: 0.62 })
+      g.fill({ color: 0x6d7a72, alpha: 0.92 })
+      g.moveTo(sx - 12, sy - 72)
+      g.lineTo(sx - 8, sy + 8)
+      g.lineTo(sx + 10, sy + 8)
+      g.lineTo(sx + 14, sy - 70)
+      g.closePath()
+      g.fill({ color: 0xd8f6ff, alpha: 0.94 })
+      g.moveTo(sx - 4, sy - 68)
+      g.lineTo(sx - 2, sy + 4)
+      g.lineTo(sx + 5, sy + 4)
+      g.lineTo(sx + 6, sy - 66)
+      g.closePath()
+      g.fill({ color: 0xffffff, alpha: 0.88 })
+      g.ellipse(sx, sy + 10, 26, 10)
+      g.fill({ color: 0xe8fbff, alpha: 0.62 })
+      for (let i = 0; i < 8; i++) {
+        g.circle(sx - 10 + i * 3.2, sy - 18 - (i % 4) * 12, 2.6)
+        g.fill({ color: 0xffffff, alpha: 0.7 })
+      }
+      for (let i = 0; i < 5; i++) {
+        g.circle(sx - 14 + i * 7, sy - 6 - (i % 2) * 8, 7 + (i % 3))
+        g.fill({ color: 0xf4fdff, alpha: 0.28 })
       }
     } else if (tile.feature === 'bat_cave') {
-      g.ellipse(sx, sy - 6, 20, 13)
-      g.fill({ color: 0x1a2218, alpha: 0.92 })
-      g.ellipse(sx, sy - 12, 22, 8)
-      g.fill({ color: 0x3d5a38, alpha: 0.78 })
-      g.moveTo(sx - 12, sy - 14)
-      g.quadraticCurveTo(sx - 3, sy - 24, sx + 3, sy - 14)
-      g.quadraticCurveTo(sx + 12, sy - 24, sx + 18, sy - 13)
-      g.stroke({ width: 1.6, color: 0x1a1814, alpha: 0.88 })
+      g.ellipse(sx, sy + 2, 34, 16)
+      g.fill({ color: 0x2a3324, alpha: 0.55 })
+      g.ellipse(sx, sy - 8, 30, 20)
+      g.fill({ color: 0x141a12, alpha: 0.96 })
+      g.ellipse(sx, sy - 18, 34, 12)
+      g.fill({ color: 0x3d5a38, alpha: 0.88 })
+      g.ellipse(sx - 10, sy - 16, 12, 6)
+      g.fill({ color: 0x4f7344, alpha: 0.8 })
+      g.ellipse(sx + 12, sy - 15, 11, 5)
+      g.fill({ color: 0x355832, alpha: 0.8 })
+      g.moveTo(sx - 18, sy - 16)
+      g.quadraticCurveTo(sx - 4, sy - 34, sx + 6, sy - 16)
+      g.quadraticCurveTo(sx + 16, sy - 34, sx + 26, sy - 14)
+      g.stroke({ width: 2.2, color: 0x1a1814, alpha: 0.9 })
+      g.moveTo(sx + 20, sy - 28)
+      g.quadraticCurveTo(sx + 26, sy - 34, sx + 32, sy - 28)
+      g.stroke({ width: 1.5, color: 0x1a1814, alpha: 0.75 })
     } else if (tile.feature === 'reef') {
       g.ellipse(sx, sy + 4, 24, 11)
       g.fill({ color: 0x3ec6b8, alpha: 0.28 })
@@ -1481,9 +1509,10 @@ export class GameRenderer {
       g.closePath()
       g.fill({ color: 0x8a5a32, alpha: 0.92 })
     }
-    g.zIndex = sy + 2
+    const aboveCanopy = tile.feature === 'waterfall' || tile.feature === 'bat_cave'
+    g.zIndex = aboveCanopy ? 41500 + sy : sy + 2
     this.objects.addChild(g)
-    this.decorSprites.push({ sprite: g, x: tile.x, y: tile.y })
+    this.decorSprites.push({ sprite: g, x: tile.x, y: tile.y, pin: aboveCanopy })
     this.landmarkAnims.push({ gfx: g, x: tile.x, y: tile.y, kind: tile.feature ?? '' })
   }
 }
