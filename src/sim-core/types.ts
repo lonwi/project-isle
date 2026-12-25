@@ -53,6 +53,8 @@ export type Priority = 'high' | 'normal' | 'low'
 export type Speed = 0 | 1 | 2 | 3
 export type OverlayMode = 'default' | 'ecology' | 'resources' | 'deposits' | 'height' | 'survey'
 export type HiddenSiteId = 'sanctuary' | 'orchids' | 'ruins' | 'rich_deposit'
+export type LandmarkId = 'waterfall' | 'bat_cave' | 'reef' | 'turtle' | 'fishery'
+export type DiscoveryId = HiddenSiteId | LandmarkId
 export type CrisisKind = 'illicit_logging' | 'unrest' | 'cartel'
 export type CrisisChoice = 'social' | 'intervene' | 'compromise'
 export type WarehouseMode = 'internal' | 'export'
@@ -99,6 +101,8 @@ export interface Tile {
   depositAmount: number
   surveyed: boolean
   variant: number
+  feature: LandmarkId | null
+  featureHealth: number
 }
 
 export interface Building {
@@ -245,7 +249,7 @@ export interface SimState {
   missionWon: boolean
   freeForm: boolean
   sanctuaryFound: boolean
-  discoveries: HiddenSiteId[]
+  discoveries: DiscoveryId[]
   nextId: number
   cycleProgress: number
   lastCycle: CycleStats

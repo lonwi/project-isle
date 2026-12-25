@@ -1,4 +1,4 @@
-export { Simulation, getTile, tileIndex } from './simulation.ts'
+export { Simulation, getTile, tileIndex, isReforestEligible } from './simulation.ts'
 export { gridWidth, gridHeight } from './pathfinding.ts'
 export { serializeState, deserializeState } from './save.ts'
 export { generateIsland } from './mapgen.ts'
