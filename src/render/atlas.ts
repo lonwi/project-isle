@@ -50,6 +50,7 @@ export function bakeAtlas(): Atlas {
       logs: bakeLogs(),
       rock: bakeRock(),
       highlight: bakeHighlight(),
+      foam: bakeFoam(),
       shadow: bakeShadow(),
       flower: bakeFlower(),
     },
@@ -483,6 +484,25 @@ function bakeRock(): Texture {
   ctx.lineTo(10, 14)
   ctx.closePath()
   ctx.fill()
+  return toTexture(canvas)
+}
+
+function bakeFoam(): Texture {
+  const { canvas, ctx } = makeCanvas(TILE_W, TILE_H)
+  ctx.strokeStyle = 'rgba(244, 252, 248, 0.9)'
+  ctx.lineWidth = 2.2
+  ctx.lineCap = 'round'
+  ctx.beginPath()
+  ctx.moveTo(10, 24)
+  ctx.quadraticCurveTo(28, 16, 46, 22)
+  ctx.quadraticCurveTo(62, 28, 76, 20)
+  ctx.stroke()
+  ctx.strokeStyle = 'rgba(220, 244, 236, 0.55)'
+  ctx.lineWidth = 1.4
+  ctx.beginPath()
+  ctx.moveTo(16, 28)
+  ctx.quadraticCurveTo(40, 24, 68, 27)
+  ctx.stroke()
   return toTexture(canvas)
 }
 

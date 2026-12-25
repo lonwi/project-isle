@@ -22,7 +22,7 @@ export interface AgentPack {
 
 const ROOT = '/assets/v05'
 const DEFAULT_ANCHOR: [number, number] = [0.5, 0.94]
-export const AGENT_WORLD_HEIGHT = 74
+export const AGENT_WORLD_HEIGHT = 59
 export const PIN_SIZE = 64
 
 export async function loadAgentPack(): Promise<AgentPack | null> {

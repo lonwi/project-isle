@@ -51,7 +51,7 @@ export type TaskKind =
 
 export type Priority = 'high' | 'normal' | 'low'
 export type Speed = 0 | 1 | 2 | 3
-export type OverlayMode = 'default' | 'ecology' | 'resources' | 'deposits' | 'height'
+export type OverlayMode = 'default' | 'ecology' | 'resources' | 'deposits' | 'height' | 'survey'
 export type HiddenSiteId = 'sanctuary' | 'orchids' | 'ruins' | 'rich_deposit'
 export type CrisisKind = 'illicit_logging' | 'unrest' | 'cartel'
 export type CrisisChoice = 'social' | 'intervene' | 'compromise'
@@ -74,6 +74,7 @@ export type AlertKind =
   | 'labor_strain'
   | 'crisis'
   | 'idle_reason'
+  | 'survey'
 
 export interface Vec2 {
   x: number

@@ -332,9 +332,11 @@ export class Simulation {
     } else if (kind === 'survey') {
       tile.forestHealth = clamp(tile.forestHealth + 4, 0, 100)
       tile.biodiversity = clamp(tile.biodiversity + 6, 0, 100)
+      const found = this.surveyFindings(x, y)
       tile.surveyed = true
       this.revealDeposits(x, y, 2)
       this.revealDiscoveries(x, y, 1)
+      this.pushAlert('survey', x, y, undefined, found)
       this.payStarterBonus('survey')
     } else if (kind === 'reforest') {
       if (tile.kind === 'clearing' || tile.kind === 'grass') tile.kind = 'forest'
@@ -788,6 +790,31 @@ export class Simulation {
     return false
   }
 
+  buildPlacement(kind: BuildingKind, x: number, y: number): { valid: boolean; reason: string | null } {
+    const tile = tileAt(this.state.tiles, x, y)
+    if (!tile) return { valid: false, reason: 'err.bad_tile' }
+    if (this.state.buildings.some((building) => building.x === x && building.y === y && building.kind !== 'road')) {
+      return { valid: false, reason: 'build.reason.occupied' }
+    }
+    if (!this.canBuildOn(tile, kind)) {
+      if (kind === 'logging_camp') return { valid: false, reason: 'build.reason.forest' }
+      if (kind === 'coal_mine' || kind === 'gold_mine') return { valid: false, reason: 'build.reason.deposit' }
+      return { valid: false, reason: 'build.reason.terrain' }
+    }
+    const cost = BUILD_COST[kind as keyof typeof BUILD_COST]
+    if (cost && (this.state.emu < cost.emu || this.state.timber < cost.timber)) {
+      return { valid: false, reason: 'build.reason.funds' }
+    }
+    const builder = this.state.agents.find((agent) => this.canBuild(agent))
+    if (builder) {
+      const mover = profileFromAgent(builder)
+      if (!findPath(this.state.tiles, this.state.buildings, mover, builder, tile)) {
+        return { valid: false, reason: 'err.unreachable' }
+      }
+    }
+    return { valid: true, reason: null }
+  }
+
   eligibleBuildTiles(kind: BuildingKind): EligibleTile[] {
     const builder = this.state.agents.find((a) => this.canBuild(a))
     if (!builder) return []
@@ -872,6 +899,22 @@ export class Simulation {
     const tile = tileAt(this.state.tiles, x, y)
     if (!agent || !tile) return 'err.bad_tile'
     return jungleBlockReason(this.state.tiles, this.state.buildings, profileFromAgent(agent), x, y)
+  }
+
+  surveyFindings(x: number, y: number): string {
+    const deposits: string[] = []
+    const sites: string[] = []
+    for (const tile of this.state.tiles) {
+      if (chebyshev(tile, { x, y }) > 2) continue
+      if (tile.deposit && !tile.surveyed && tile.deposit !== 'timber' && tile.depositAmount > 0) {
+        deposits.push(`${tile.deposit}:${tile.x},${tile.y}`)
+      }
+      if (tile.hiddenSite && !tile.discovered && chebyshev(tile, { x, y }) <= 1) {
+        sites.push(`${tile.hiddenSite}:${tile.x},${tile.y}`)
+      }
+    }
+    if (deposits.length === 0 && sites.length === 0) return `empty:${x},${y}`
+    return [...sites, ...deposits].join('|')
   }
 
   surveyPreview(x: number, y: number): { deposits: number; discoveries: number; biodiversity: number } {
@@ -1158,9 +1201,9 @@ export class Simulation {
       .sort((a, b) => rank[a.priority] - rank[b.priority])
   }
 
-  private pushAlert(kind: AlertKind, x?: number, y?: number, buildingId?: string): void {
+  private pushAlert(kind: AlertKind, x?: number, y?: number, buildingId?: string, detail?: string): void {
     const recent = this.state.alerts[this.state.alerts.length - 1]
-    if (recent && recent.kind === kind && this.state.tick - recent.tick < 8) return
+    if (recent && recent.kind === kind && this.state.tick - recent.tick < 8 && kind !== 'survey') return
     this.state.alerts.push({
       id: this.nextId('alert'),
       kind,
@@ -1168,6 +1211,7 @@ export class Simulation {
       x,
       y,
       buildingId,
+      detail,
     })
     if (this.state.alerts.length > 24) this.state.alerts.shift()
   }

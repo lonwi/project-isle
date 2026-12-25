@@ -1,6 +1,6 @@
-import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js'
+import { Application, Container, Graphics, Sprite, Text, Texture } from 'pixi.js'
 import { GAME_CONFIG } from '../config.ts'
-import { type Agent, type EligibleTile, type OverlayMode, type SimState, type Tile } from '../sim-core/index.ts'
+import { BUILD_COST, type Agent, type BuildingKind, type EligibleTile, type OverlayMode, type SimState, type Tile } from '../sim-core/index.ts'
 import { hash2 } from '../sim-core/rng.ts'
 import { agentMood } from './agentArt.ts'
 import {
@@ -15,7 +15,7 @@ import {
 } from './agentAssets.ts'
 import { loadAssetPack, spriteAnchor, spritePixelWidth, spriteTexture, type AssetPack } from './assets.ts'
 import { bakeAtlas, type Atlas } from './atlas.ts'
-import { isoToScreen, screenToIso, TILE_W } from './iso.ts'
+import { isoToScreen, screenToIso, TILE_H, TILE_W } from './iso.ts'
 import {
   buildingSpriteId,
   buildingWorldWidth,
@@ -26,12 +26,20 @@ import {
 } from './spriteMap.ts'
 import { bakeTerrainChunks, kindSignature } from './terrain.ts'
 
+export interface BuildPreview {
+  kind: BuildingKind
+  valid: boolean
+  reason: string | null
+}
+
 export interface RenderUi {
   selectedAgentId: string | null
   overlay: OverlayMode
   eligible: EligibleTile[]
   hover: { x: number; y: number } | null
   guideTiles?: { x: number; y: number }[]
+  buildPreview?: BuildPreview | null
+  reasonLabel?: string | null
 }
 
 export interface CameraView {
@@ -49,6 +57,7 @@ interface AgentVisual {
   shadow: Sprite
   ring: Graphics
   halo: Graphics
+  progress: Graphics
   pin: Sprite
   rim: Graphics
   facing: number
@@ -69,14 +78,24 @@ export class GameRenderer {
   private fx = new Container()
   private highlights = new Container()
   private overlayLayer = new Container()
+  private sites = new Container()
   private agentFx = new Container()
   private pathGfx = new Graphics()
+  private ghost = new Sprite()
+  private ghostFoot = new Graphics()
+  private ghostStroke = new Graphics()
+  private ghostLabel = new Text({
+    text: '',
+    style: { fontFamily: 'Trebuchet MS, Segoe UI, sans-serif', fontSize: 13, fill: 0xf3efe2, fontWeight: '700', stroke: { color: 0x102018, width: 3 } },
+  })
+  private siteGfx = new Graphics()
+  private siteLabels: Text[] = []
   private chunkSprites = new Map<string, Sprite>()
   private chunkTextures = new Map<string, Texture>()
   private terrainScale = 0.5
   private pointers = new Map<number, { x: number; y: number }>()
   private pinchDist = 0
-  private decorSprites: { sprite: Sprite | Graphics; x: number; y: number; small?: boolean }[] = []
+  private decorSprites: { sprite: Sprite | Graphics; x: number; y: number; small?: boolean; pin?: boolean; building?: boolean }[] = []
   private agentVisuals = new Map<string, AgentVisual>()
   private fallbackPins = new Map<string, Texture>()
   private foamSprites: Sprite[] = []
@@ -91,6 +110,7 @@ export class GameRenderer {
   private lastPointer = { x: 0, y: 0 }
   private onTile: ((x: number, y: number) => void) | null = null
   private onHover: ((x: number, y: number) => void) | null = null
+  private onCancel: (() => void) | null = null
   private time = 0
   private lastBuildingKey = ''
   private lastSortKey = ''
@@ -100,6 +120,7 @@ export class GameRenderer {
   private mapW: number = GAME_CONFIG.mapWidth
   private mapH: number = GAME_CONFIG.mapHeight
   private focusedKey = ''
+  private inputHandlers: [string, EventListenerOrEventListenerObject, AddEventListenerOptions | boolean | undefined][] = []
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -129,7 +150,13 @@ export class GameRenderer {
       return
     }
     this.agentFx.addChild(this.pathGfx)
-    this.world.addChild(this.ground, this.waterFx, this.objects, this.highlights, this.agentFx, this.overlayLayer, this.fx)
+    this.ghost.anchor.set(0.5, 0.86)
+    this.ghost.alpha = 0.78
+    this.ghost.visible = false
+    this.ghostLabel.anchor.set(0, 0.5)
+    this.ghostLabel.visible = false
+    this.sites.addChild(this.ghostFoot, this.ghost, this.ghostStroke, this.ghostLabel, this.siteGfx)
+    this.world.addChild(this.ground, this.waterFx, this.objects, this.highlights, this.sites, this.agentFx, this.overlayLayer, this.fx)
     this.app.stage.addChild(this.world)
     this.bindInput()
     this.ready = true
@@ -137,6 +164,7 @@ export class GameRenderer {
 
   destroy(): void {
     this.destroyed = true
+    this.unbindInput()
     if (!this.ready) return
     this.ready = false
     this.safeDestroyApp()
@@ -150,9 +178,10 @@ export class GameRenderer {
     }
   }
 
-  setHandlers(onTile: (x: number, y: number) => void, onHover: (x: number, y: number) => void): void {
+  setHandlers(onTile: (x: number, y: number) => void, onHover: (x: number, y: number) => void, onCancel?: () => void): void {
     this.onTile = onTile
     this.onHover = onHover
+    this.onCancel = onCancel ?? null
   }
 
   resize(): void {
@@ -179,12 +208,14 @@ export class GameRenderer {
     this.syncObjects(state, ui.overlay)
     this.syncAgents(state, ui, dt)
     this.syncHighlights(ui)
+    this.syncSites(state, ui)
     this.syncOverlay(state, ui.overlay)
     this.cull()
     this.animateAtmosphere()
   }
 
   zoomBy(factor: number, cx?: number, cy?: number): void {
+    if (!this.ready || this.destroyed) return
     const minZoom = this.minZoom()
     const next = Math.max(minZoom, Math.min(2.2, this.camera.tz * factor))
     if (cx !== undefined && cy !== undefined) {
@@ -251,6 +282,14 @@ export class GameRenderer {
     return Math.max(0.16, Math.min(0.42, (view * 0.92) / span))
   }
 
+  private unbindInput(): void {
+    const canvas = this.canvas
+    for (const [type, handler, options] of this.inputHandlers) {
+      canvas.removeEventListener(type, handler, options)
+    }
+    this.inputHandlers = []
+  }
+
   private focusStart(state: SimState): void {
     const hq = state.buildings.find((b) => b.kind === 'hq') ?? state.buildings[0]
     this.camera.tz = 1.05
@@ -292,7 +331,22 @@ export class GameRenderer {
   private bindInput(): void {
     const canvas = this.canvas
     canvas.style.touchAction = 'none'
-    canvas.addEventListener('pointerdown', (e) => {
+    const listen = (type: string, handler: EventListenerOrEventListenerObject, options?: AddEventListenerOptions | boolean) => {
+      canvas.addEventListener(type, handler, options)
+      this.inputHandlers.push([type, handler, options])
+    }
+    listen('contextmenu', (e) => {
+      e.preventDefault()
+      if (!this.ready || this.destroyed) return
+      this.onCancel?.()
+    })
+    listen('pointerdown', ((e: PointerEvent) => {
+      if (!this.ready || this.destroyed) return
+      if (e.button === 2) {
+        e.preventDefault()
+        this.onCancel?.()
+        return
+      }
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       this.dragging = true
       this.dragMoved = false
@@ -303,8 +357,9 @@ export class GameRenderer {
       } catch {
         /* Ignore capture failures from cancelled or synthetic pointers. */
       }
-    })
-    canvas.addEventListener('pointermove', (e) => {
+    }) as EventListener)
+    listen('pointermove', ((e: PointerEvent) => {
+      if (!this.ready || this.destroyed) return
       const rect = canvas.getBoundingClientRect()
       const px = e.clientX - rect.left
       const py = e.clientY - rect.top
@@ -331,8 +386,9 @@ export class GameRenderer {
       this.camera.x = this.camera.tx
       this.camera.y = this.camera.ty
       this.lastPointer = { x: e.clientX, y: e.clientY }
-    })
-    const endPointer = (e: PointerEvent) => {
+    }) as EventListener)
+    const endPointer = ((e: PointerEvent) => {
+      if (!this.ready || this.destroyed) return
       this.pointers.delete(e.pointerId)
       if (this.pointers.size < 2) this.pinchDist = 0
       if (this.pointers.size === 0) this.dragging = false
@@ -340,16 +396,17 @@ export class GameRenderer {
       const rect = canvas.getBoundingClientRect()
       const tile = this.pickTile(e.clientX - rect.left, e.clientY - rect.top)
       if (tile) this.onTile?.(tile.x, tile.y)
-    }
-    canvas.addEventListener('pointerup', endPointer)
-    canvas.addEventListener('pointercancel', endPointer)
-    canvas.addEventListener(
+    }) as EventListener
+    listen('pointerup', endPointer)
+    listen('pointercancel', endPointer)
+    listen(
       'wheel',
-      (e) => {
+      ((e: WheelEvent) => {
         e.preventDefault()
+        if (!this.ready || this.destroyed) return
         const rect = canvas.getBoundingClientRect()
         this.zoomBy(e.deltaY > 0 ? 0.92 : 1.08, e.clientX - rect.left, e.clientY - rect.top)
-      },
+      }) as EventListener,
       { passive: false },
     )
   }
@@ -423,24 +480,25 @@ export class GameRenderer {
     for (const sprite of this.rippleSprites) sprite.destroy()
     this.rippleSprites = []
     for (const tile of coast.slice(0, 96)) {
-      const sprite = new Sprite(this.atlas.extras.highlight)
+      const sprite = new Sprite(this.atlas.extras.foam)
       sprite.anchor.set(0.5)
       sprite.tint = 0xf7fffb
-      sprite.alpha = 0.34
+      sprite.alpha = 0.42
       const pos = isoToScreen(tile.x, tile.y, 0)
       sprite.position.set(pos.sx, pos.sy + 8)
-      sprite.scale.set(0.78, 0.32)
+      sprite.scale.set(0.92, 0.7)
+      sprite.rotation = ((tile.x + tile.y) % 5) * 0.18 - 0.3
       this.waterFx.addChild(sprite)
       this.foamSprites.push(sprite)
     }
     for (const tile of coast.filter((_, i) => i % 3 === 0).slice(0, 36)) {
-      const sprite = new Sprite(this.atlas.extras.highlight)
+      const sprite = new Sprite(this.atlas.extras.foam)
       sprite.anchor.set(0.5)
       sprite.tint = 0xd8fff6
-      sprite.alpha = 0.18
+      sprite.alpha = 0.22
       const pos = isoToScreen(tile.x, tile.y, 0)
       sprite.position.set(pos.sx + 10, pos.sy + 14)
-      sprite.scale.set(0.42, 0.18)
+      sprite.scale.set(0.55, 0.4)
       this.waterFx.addChild(sprite)
       this.rippleSprites.push(sprite)
     }
@@ -469,7 +527,7 @@ export class GameRenderer {
           sprite.position.set(pos.sx, pos.sy)
           sprite.zIndex = pos.sy
           this.objects.addChild(sprite)
-          this.decorSprites.push({ sprite, x: building.x, y: building.y })
+          this.decorSprites.push({ sprite, x: building.x, y: building.y, building: true })
           if (building.kind === 'village') this.placeJetty(state, building.x, building.y)
           continue
         }
@@ -483,7 +541,7 @@ export class GameRenderer {
         sprite.zIndex = pos.sy
         if (building.kind === 'road') sprite.alpha = 0.9
         this.objects.addChild(sprite)
-        this.decorSprites.push({ sprite, x: building.x, y: building.y })
+        this.decorSprites.push({ sprite, x: building.x, y: building.y, building: true })
       }
       for (const agent of state.agents) this.placeAgentVisual(agent)
       this.objects.sortableChildren = true
@@ -505,16 +563,18 @@ export class GameRenderer {
     shadow.alpha = 0.32
     const ring = new Graphics()
     const halo = new Graphics()
+    const progress = new Graphics()
     const pinTex = pinTexture(this.agentPack, agent.catalogId) ?? this.rolePin(agent.role)
     const pin = new Sprite(pinTex)
     pin.anchor.set(0.5)
     const rim = new Graphics()
-    this.objects.addChild(shadow, halo, ring, body, pin, rim)
+    this.objects.addChild(shadow, halo, ring, body, progress, pin, rim)
     this.agentVisuals.set(agent.id, {
       body,
       shadow,
       ring,
       halo,
+      progress,
       pin,
       rim,
       facing: 1,
@@ -534,6 +594,7 @@ export class GameRenderer {
 
   private syncAgents(state: SimState, ui: RenderUi, dt: number): void {
     this.pathGfx.clear()
+    this.pathGfx.beginPath()
     const pinMix = clamp01((0.64 - this.camera.zoom) / 0.16)
     const follow = Math.min(1, dt * 11)
     for (const agent of state.agents) {
@@ -567,7 +628,12 @@ export class GameRenderer {
 
       visual.halo.clear()
       visual.ring.clear()
+      visual.progress.clear()
       visual.rim.clear()
+      visual.halo.beginPath()
+      visual.ring.beginPath()
+      visual.progress.beginPath()
+      visual.rim.beginPath()
       const working = !agent.moving && agent.progressMax > 0
       if (working) {
         const pulse = 0.28 + Math.sin(this.time * 4.2 + agent.x) * 0.12
@@ -583,12 +649,18 @@ export class GameRenderer {
         visual.ring.ellipse(pos.sx, pos.sy + 1, pinMix > 0.5 ? 16 : 20, pinMix > 0.5 ? 8 : 9)
         visual.ring.stroke({ width: 2.2, color: 0xf0d27a, alpha: 0.95 })
       }
+      visual.ring.zIndex = selected ? 36001 + pos.sy : pos.sy + 0.86
       if (agent.progressMax > 0 && pinMix < 0.85) {
         const pct = agent.moving ? 0.35 : agent.progress / Math.max(1, agent.progressMax)
-        visual.ring.arc(pos.sx, pos.sy - (visual.painted ? 46 : 28), 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct)
-        visual.ring.stroke({ width: 2.4, color: 0xe8d48a })
+        const py = pos.sy - (visual.painted ? 38 : 28)
+        const start = -Math.PI / 2
+        visual.progress.moveTo(pos.sx + Math.cos(start) * 9, py + Math.sin(start) * 9)
+        visual.progress.arc(pos.sx, py, 9, start, start + Math.PI * 2 * Math.max(0.04, pct))
+        visual.progress.stroke({ width: 2.4, color: 0xe8d48a })
       }
-      visual.ring.zIndex = selected ? 36001 + pos.sy : pos.sy + 0.86
+      visual.progress.zIndex = selected ? 36002 + pos.sy : pos.sy + 0.9
+      visual.progress.visible = showMini
+      visual.progress.alpha = showMini ? 1 - pinMix : 0
 
       const pinWorld = 34 / Math.max(0.16, this.camera.zoom)
       const mates = state.agents.filter((item) => Math.round(item.x) === Math.round(agent.x) && Math.round(item.y) === Math.round(agent.y))
@@ -727,6 +799,9 @@ export class GameRenderer {
           const siteId = hiddenSiteSpriteId(tile.hiddenSite)
           if (siteId) this.placePackedSprite(siteId, pos.sx, pos.sy, siteId === 'ruin_sanctuary' ? 0.38 : 0.28, false, 0xffffff, 0.26, tile.x, tile.y, false)
         }
+        if ((tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) || (tile.discovered && tile.hiddenSite)) {
+          this.placeDiscoveryPin(tile, pos.sx, pos.sy)
+        }
         continue
       }
       const forested = tile.kind === 'forest' || tile.kind === 'jungle'
@@ -754,15 +829,26 @@ export class GameRenderer {
         this.objects.addChild(rock)
         this.decorSprites.push({ sprite: rock, x: tile.x, y: tile.y })
       }
-      if (tile.discovered && tile.hiddenSite) {
-        const mark = new Graphics()
-        mark.circle(pos.sx, pos.sy - 18, 5)
-        mark.fill({ color: tile.hiddenSite === 'sanctuary' ? 0xf0d27a : 0xd48ad8 })
-        mark.zIndex = pos.sy + 0.5
-        this.objects.addChild(mark)
-        this.decorSprites.push({ sprite: mark, x: tile.x, y: tile.y })
+      if ((tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) || (tile.discovered && tile.hiddenSite)) {
+        this.placeDiscoveryPin(tile, pos.sx, pos.sy)
       }
     }
+  }
+
+  private placeDiscoveryPin(tile: Tile, sx: number, sy: number): void {
+    const pin = new Graphics()
+    const color = tile.hiddenSite === 'sanctuary' ? 0xf0d27a : tile.hiddenSite ? 0xd48ad8 : tile.deposit === 'gold' ? 0xe0c050 : 0x7fe0d2
+    const top = sy - 62
+    pin.moveTo(sx, top)
+    pin.lineTo(sx + 11, top + 14)
+    pin.lineTo(sx, top + 26)
+    pin.lineTo(sx - 11, top + 14)
+    pin.closePath()
+    pin.fill({ color, alpha: 0.96 })
+    pin.stroke({ width: 1.8, color: 0x102018, alpha: 0.82 })
+    pin.zIndex = 42000 + sy
+    this.objects.addChild(pin)
+    this.decorSprites.push({ sprite: pin, x: tile.x, y: tile.y, small: false, pin: true })
   }
 
   private placePackedSprite(
@@ -834,33 +920,164 @@ export class GameRenderer {
   private syncHighlights(ui: RenderUi): void {
     if (!this.atlas) return
     const guide = ui.guideTiles ?? []
-    const highlightKey = `${ui.hover?.x ?? ''},${ui.hover?.y ?? ''}:${ui.eligible.filter((t) => t.reachable).map((t) => `${t.x},${t.y}`).join(';')}:${guide.map((t) => `${t.x},${t.y}`).join(';')}`
+    const highlightKey = `${ui.hover?.x ?? ''},${ui.hover?.y ?? ''}:${ui.eligible.filter((t) => t.reachable).map((t) => `${t.x},${t.y}`).join(';')}:${guide.map((t) => `${t.x},${t.y}`).join(';')}:${ui.buildPreview?.kind ?? ''}`
     if (highlightKey === this.lastHighlightKey) return
     this.lastHighlightKey = highlightKey
     this.clearLayer(this.highlights)
+    if (ui.buildPreview) return
     const marked = new Set<string>()
     for (const tile of [...ui.eligible.filter((t) => t.reachable), ...guide]) {
       const key = `${tile.x},${tile.y}`
       if (marked.has(key)) continue
       marked.add(key)
-      const sprite = new Sprite(this.atlas.extras.highlight)
-      sprite.anchor.set(0.5, 0.5)
       const pos = isoToScreen(tile.x, tile.y, 0)
-      sprite.position.set(pos.sx, pos.sy)
-      sprite.alpha = 0.95
-      this.highlights.addChild(sprite)
+      const g = new Graphics()
+      this.drawDiamond(g, pos.sx, pos.sy, 0xd6f096, 0.22, 0xe8f6b8, 0.7)
+      this.highlights.addChild(g)
     }
     if (ui.hover) {
       const g = new Graphics()
       const pos = isoToScreen(ui.hover.x, ui.hover.y, 0)
-      g.ellipse(pos.sx, pos.sy, 28, 13)
-      g.stroke({ width: 2, color: 0xfff4c8, alpha: 0.85 })
+      this.drawDiamond(g, pos.sx, pos.sy, 0xfff4c8, 0.08, 0xfff4c8, 0.9)
       this.highlights.addChild(g)
     }
   }
 
+  private drawDiamond(g: Graphics, sx: number, sy: number, fill: number, fillAlpha: number, stroke: number, strokeAlpha: number, width = 1.8): void {
+    g.moveTo(sx, sy - TILE_H / 2)
+    g.lineTo(sx + TILE_W / 2, sy)
+    g.lineTo(sx, sy + TILE_H / 2)
+    g.lineTo(sx - TILE_W / 2, sy)
+    g.closePath()
+    g.fill({ color: fill, alpha: fillAlpha })
+    g.stroke({ width, color: stroke, alpha: strokeAlpha })
+  }
+
+  private syncSites(state: SimState, ui: RenderUi): void {
+    this.siteGfx.clear()
+    this.siteGfx.beginPath()
+    this.ghostFoot.clear()
+    this.ghostFoot.beginPath()
+    this.ghostStroke.clear()
+    this.ghostStroke.beginPath()
+    for (const label of this.siteLabels) label.visible = false
+    const preview = ui.buildPreview
+    if (preview && ui.hover) {
+      const tile = state.tiles[ui.hover.y * state.width + ui.hover.x]
+      const pos = isoToScreen(ui.hover.x, ui.hover.y, tile?.elevation ?? 0)
+      const spriteId = buildingSpriteId(preview.kind)
+      const packed = spriteId ? spriteTexture(this.pack, spriteId) : null
+      this.drawDiamond(
+        this.ghostFoot,
+        pos.sx,
+        pos.sy,
+        preview.valid ? 0x6fce62 : 0xe06048,
+        0.42,
+        preview.valid ? 0xd8ffb0 : 0xffc2b4,
+        0,
+        1,
+      )
+      this.drawDiamond(
+        this.ghostStroke,
+        pos.sx,
+        pos.sy,
+        preview.valid ? 0x6fce62 : 0xe06048,
+        0,
+        preview.valid ? 0xeaffc4 : 0xffd0c6,
+        1,
+        3.8,
+      )
+      if (packed && spriteId) {
+        this.ghost.texture = packed
+        const [ax, ay] = spriteAnchor(this.pack, spriteId)
+        this.ghost.anchor.set(ax, ay)
+        const width = spritePixelWidth(this.pack, spriteId, packed.width)
+        this.ghost.scale.set(buildingWorldWidth(spriteId) / width)
+        this.ghost.position.set(pos.sx, pos.sy)
+        this.ghost.tint = preview.valid ? 0xffffff : 0xffb0a0
+        this.ghost.visible = true
+      } else if (this.atlas) {
+        const tex = this.atlas.buildings[preview.kind]
+        if (tex) {
+          this.ghost.texture = tex
+          this.ghost.anchor.set(0.5, 0.86)
+          this.ghost.scale.set(1)
+          this.ghost.position.set(pos.sx, pos.sy + 8)
+          this.ghost.visible = true
+        }
+      }
+      const cost = BUILD_COST[preview.kind as keyof typeof BUILD_COST]
+      const reason = preview.valid ? '' : ui.reasonLabel ? ` · ${ui.reasonLabel}` : ''
+      this.ghostLabel.text = cost ? `-${cost.emu} $ · ${cost.timber}${reason}` : reason
+      const badgeX = pos.sx + 26
+      const badgeY = pos.sy - 42
+      const badgeW = Math.max(78, this.ghostLabel.text.length * 7.4 + 16)
+      this.ghostFoot.roundRect(badgeX - 6, badgeY - 12, badgeW, 24, 8)
+      this.ghostFoot.fill({ color: 0x102018, alpha: 0.86 })
+      this.ghostFoot.roundRect(badgeX - 6, badgeY - 12, badgeW, 24, 8)
+      this.ghostFoot.stroke({ width: 1.4, color: preview.valid ? 0xe0b15a : 0xe07050, alpha: 0.9 })
+      this.ghostLabel.position.set(badgeX, badgeY)
+      this.ghostLabel.visible = true
+    } else {
+      this.ghost.visible = false
+      this.ghostLabel.visible = false
+      this.ghostFoot.clear()
+      this.ghostStroke.clear()
+    }
+
+    let labelIndex = 0
+    for (const agent of state.agents) {
+      const task = agent.tasks[0]
+      if (!task || task.kind !== 'build' || !task.buildingKind) continue
+      const tile = state.tiles[task.y * state.width + task.x]
+      const pos = isoToScreen(task.x, task.y, tile?.elevation ?? 0)
+      const working = !agent.moving && agent.x === task.x && agent.y === task.y
+      const pct = working ? agent.progress / Math.max(1, agent.progressMax) : 0.08
+      this.siteGfx.ellipse(pos.sx, pos.sy + 2, 26, 12)
+      this.siteGfx.fill({ color: 0x6a5430, alpha: 0.28 })
+      const rise = 10 + pct * 28
+      this.siteGfx.rect(pos.sx - 16, pos.sy - rise, 32, rise)
+      this.siteGfx.fill({ color: 0xc4a06a, alpha: 0.28 + pct * 0.25 })
+      this.siteGfx.moveTo(pos.sx - 18, pos.sy)
+      this.siteGfx.lineTo(pos.sx - 18, pos.sy - rise - 6)
+      this.siteGfx.lineTo(pos.sx + 18, pos.sy - rise - 6)
+      this.siteGfx.lineTo(pos.sx + 18, pos.sy)
+      this.siteGfx.stroke({ width: 1.6, color: 0xe8d48a, alpha: 0.7 })
+      for (let i = 0; i < 5; i++) {
+        const dx = Math.sin(this.time * 6 + i * 1.7 + task.x) * 14
+        const dy = -((this.time * 18 + i * 9) % 22)
+        this.siteGfx.circle(pos.sx + dx, pos.sy + dy, 1.6)
+        this.siteGfx.fill({ color: i % 2 === 0 ? 0xf0d27a : 0xd8c48a, alpha: 0.7 })
+      }
+      const barW = 46
+      const barY = pos.sy - rise - 18
+      this.siteGfx.roundRect(pos.sx - barW / 2, barY, barW, 10, 5)
+      this.siteGfx.fill({ color: 0x102018, alpha: 0.82 })
+      this.siteGfx.roundRect(pos.sx - barW / 2 + 1, barY + 1, Math.max(2, (barW - 2) * pct), 8, 4)
+      this.siteGfx.fill({ color: 0xe0b15a, alpha: 0.98 })
+      const label = this.siteLabel(labelIndex++)
+      label.text = `${Math.round(pct * 100)}%`
+      label.position.set(pos.sx, barY - 12)
+      label.visible = true
+    }
+  }
+
+  private siteLabel(index: number): Text {
+    let label = this.siteLabels[index]
+    if (!label) {
+      label = new Text({
+        text: '',
+        style: { fontFamily: 'Trebuchet MS, Segoe UI, sans-serif', fontSize: 13, fill: 0xf3efe2, fontWeight: '700', stroke: { color: 0x102018, width: 3 } },
+      })
+      label.anchor.set(0.5)
+      this.sites.addChild(label)
+      this.siteLabels.push(label)
+    }
+    return label
+  }
+
   private syncOverlay(state: SimState, overlay: OverlayMode): void {
-    const overlayKey = `${overlay}:${Math.round(this.camera.x)}:${Math.round(this.camera.y)}:${this.camera.zoom.toFixed(2)}:${Math.floor(state.tick / 8)}:${state.buildings.map((b) => `${b.id}${b.priority}${b.stalled}`).join(',')}`
+    const overlayKey = `${overlay}:${Math.round(this.camera.x)}:${Math.round(this.camera.y)}:${this.camera.zoom.toFixed(2)}:${Math.floor(state.tick / 8)}:${state.tiles.filter((tile) => tile.surveyed).length}:${state.discoveries.length}:${state.buildings.map((b) => `${b.id}${b.priority}${b.stalled}`).join(',')}`
     if (overlayKey === this.lastOverlayKey) return
     this.lastOverlayKey = overlayKey
     this.clearLayer(this.overlayLayer)
@@ -870,6 +1087,15 @@ export class GameRenderer {
       if (overlay === 'deposits' && (!tile.deposit || tile.depositAmount <= 0)) continue
       const pos = isoToScreen(tile.x, tile.y, tile.elevation)
       const g = new Graphics()
+      if (overlay === 'survey') {
+        if (tile.surveyed) {
+          this.drawDiamond(g, pos.sx, pos.sy, 0x3ec6c0, 0.2, 0xf0d27a, 0.88, 2.1)
+        } else {
+          this.drawDiamond(g, pos.sx, pos.sy, 0x102018, 0.2, 0x1a2820, 0.18, 1.1)
+        }
+        this.overlayLayer.addChild(g)
+        continue
+      }
       const color =
         overlay === 'ecology'
           ? ecologyColor(tile)
@@ -910,8 +1136,8 @@ export class GameRenderer {
     for (const item of this.decorSprites) {
       const onScreen = this.tileOnScreen(item.x, item.y, 0)
       const small = item.small || (item.sprite instanceof Sprite && item.sprite.texture.width <= 36)
-      const covered = occupied.has(`${item.x},${item.y}`) && !small
-      item.sprite.visible = onScreen && !covered && !(hideSmall && small)
+      const covered = occupied.has(`${item.x},${item.y}`) && !small && !item.pin && !item.building
+      item.sprite.visible = onScreen && !covered && !(hideSmall && small && !item.pin)
     }
     for (const child of this.highlights.children) {
       child.visible = this.worldOnScreen(child.x, child.y)
@@ -927,7 +1153,9 @@ export class GameRenderer {
     const x = sx * this.camera.zoom + this.camera.x
     const y = sy * this.camera.zoom + this.camera.y
     const pad = 160
-    return x > -pad && y > -pad && x < this.app.screen.width + pad && y < this.app.screen.height + pad
+    const viewW = this.app.screen?.width ?? 0
+    const viewH = this.app.screen?.height ?? 0
+    return x > -pad && y > -pad && x < viewW + pad && y < viewH + pad
   }
 
   private clearLayer(layer: Container): void {

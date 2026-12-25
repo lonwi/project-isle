@@ -1,4 +1,4 @@
-import { hash2, valueNoise } from '../sim-core/rng.ts'
+import { fbm, hash2, valueNoise } from '../sim-core/rng.ts'
 import type { SimState, Tile } from '../sim-core/index.ts'
 import type { GroundTextures } from './assets.ts'
 import { isoToScreen, screenToIso, TILE_H, TILE_W } from './iso.ts'
@@ -165,6 +165,7 @@ function rasterChunk(
   if (!ground) paintCanopyMass(ctx, state, originX, originY, scale, x0, y0, x1, y1)
   paintCoastDetails(ctx, state, originX, originY, scale, x0, y0, x1, y1, Boolean(ground))
   paintVillageYards(ctx, state, originX, originY, scale)
+  paintGroundDetails(ctx, state, originX, originY, scale, x0, y0, x1, y1)
   return canvas
 }
 
@@ -266,23 +267,44 @@ function sampleIsland(
     b = lerp(b, 148, mouth * 0.08)
   }
 
-  if (toOcean < 1.7 && land > 0.46) {
-    const beach = clamp(1.55 - toOcean, 0, 1)
+  if (toOcean < 1.85 && land > 0.46) {
+    const beach = clamp(1.7 - toOcean, 0, 1)
     if (ground) {
-      const sand = sampleGround(ground.sand, sx, sy)
-      r = lerp(r, sand.r, beach * 0.82)
-      g = lerp(g, sand.g, beach * 0.82)
-      b = lerp(b, sand.b, beach * 0.72)
+      const sand = sampleGround(ground.sand, sx, sy, state.seed + 5)
+      r = lerp(r, sand.r, beach * 0.84)
+      g = lerp(g, sand.g, beach * 0.84)
+      b = lerp(b, sand.b, beach * 0.74)
     } else {
       r = lerp(r, 226, beach * 0.72)
       g = lerp(g, 206, beach * 0.72)
       b = lerp(b, 154, beach * 0.55)
+    }
+    if (toOcean < 0.85) {
+      const wet = clamp(0.85 - toOcean, 0, 1) * 0.28
+      r = lerp(r, 168, wet)
+      g = lerp(g, 154, wet)
+      b = lerp(b, 112, wet)
+    }
+  }
+
+  const yard = yardWeight(state, fx, fy)
+  if (yard > 0.02) {
+    if (ground) {
+      const dirt = sampleGround(ground.dirt, sx + 11, sy + 53, state.seed + 8)
+      r = lerp(r, dirt.r, yard * 0.62)
+      g = lerp(g, dirt.g, yard * 0.62)
+      b = lerp(b, dirt.b, yard * 0.55)
+    } else {
+      r = lerp(r, 168, yard * 0.5)
+      g = lerp(g, 132, yard * 0.5)
+      b = lerp(b, 78, yard * 0.42)
     }
   }
 
   const elev = sampleElevation(state, fx, fy)
   const slopeX = sampleElevation(state, fx + 0.8, fy) - sampleElevation(state, fx - 0.8, fy)
   const slopeY = sampleElevation(state, fx, fy + 0.8) - sampleElevation(state, fx, fy - 0.8)
+  const slope = Math.hypot(slopeX, slopeY)
   const wet = sampleBiomeWeight(state, fx, fy, (tile) => tile.biome === 'mangrove' || tile.biome === 'swamp')
   const montane = sampleBiomeWeight(state, fx, fy, (tile) => tile.biome === 'montane')
   if (wet > 0.01) {
@@ -295,15 +317,33 @@ function sampleIsland(
     g = lerp(g, 124, 0.12 * montane)
     b = lerp(b, 112, 0.1 * montane)
   }
-  const light = 1 + elev * 0.045 + slopeX * 0.05 - slopeY * 0.035 + (n - 0.5) * 0.035
-  r = clamp(r * light + (n2 - 0.5) * 4, 0, 255)
-  g = clamp(g * light + (n - 0.5) * 3, 0, 255)
-  b = clamp(b * (light - 0.025), 0, 255)
+  if (slope > 0.55 || elev >= 2.4) {
+    const cliff = clamp((slope - 0.45) / 1.1, 0, 1) * 0.55 + clamp((elev - 2.2) / 1.6, 0, 1) * 0.28
+    if (ground) {
+      const rock = sampleGround(ground.rock, sx + 71, sy + 29, state.seed + 13)
+      r = lerp(r, rock.r, cliff)
+      g = lerp(g, rock.g, cliff)
+      b = lerp(b, rock.b, cliff)
+    } else {
+      r = lerp(r, 138, cliff)
+      g = lerp(g, 132, cliff)
+      b = lerp(b, 118, cliff)
+    }
+    const shade = slopeY > 0.2 ? 0.86 : slopeX < -0.2 ? 1.08 : 1
+    r *= shade
+    g *= shade
+    b *= shade * 0.98
+  }
+  const light = 1 + elev * 0.05 + slopeX * 0.06 - slopeY * 0.04 + (n - 0.5) * 0.03
+  r = clamp(r * light + (n2 - 0.5) * 3, 0, 255)
+  g = clamp(g * light + (n - 0.5) * 2.4, 0, 255)
+  b = clamp(b * (light - 0.02), 0, 255)
 
-  if (toOcean < 0.9 && land > 0.5 && land < 0.64) {
-    r = lerp(r, 248, 0.42)
-    g = lerp(g, 250, 0.42)
-    b = lerp(b, 240, 0.34)
+  if (toOcean < 0.95 && land > 0.5 && land < 0.66) {
+    const foam = 0.28 + n2 * 0.22
+    r = lerp(r, 248, foam)
+    g = lerp(g, 250, foam)
+    b = lerp(b, 240, foam * 0.86)
   }
   return { r, g, b }
 }
@@ -330,30 +370,41 @@ function blendTexturedTerrain(
   sx: number,
   sy: number,
 ): { r: number; g: number; b: number } {
-  const w00 = terrainWeights(tileOrOcean(state, x0, y0))
-  const w10 = terrainWeights(tileOrOcean(state, x0 + 1, y0))
-  const w01 = terrainWeights(tileOrOcean(state, x0, y0 + 1))
-  const w11 = terrainWeights(tileOrOcean(state, x0 + 1, y0 + 1))
-  const sxBlend = smoother(tx)
-  const syBlend = smoother(ty)
-  const grassW = lerp(lerp(w00.grass, w10.grass, sxBlend), lerp(w01.grass, w11.grass, sxBlend), syBlend)
-  const sandW = lerp(lerp(w00.sand, w10.sand, sxBlend), lerp(w01.sand, w11.sand, sxBlend), syBlend)
-  const dirtW = lerp(lerp(w00.dirt, w10.dirt, sxBlend), lerp(w01.dirt, w11.dirt, sxBlend), syBlend)
-  const rockW = lerp(lerp(w00.rock, w10.rock, sxBlend), lerp(w01.rock, w11.rock, sxBlend), syBlend)
-  const grass = sampleGround(ground.grass, sx, sy)
-  const sand = sampleGround(ground.sand, sx + 37, sy + 19)
-  const dirt = sampleGround(ground.dirt, sx + 11, sy + 53)
-  const rock = sampleGround(ground.rock, sx + 71, sy + 29)
+  const warpX = (fbm(sx * 0.012, sy * 0.014, state.seed + 21) - 0.5) * 1.15
+  const warpY = (fbm(sx * 0.013, sy * 0.011, state.seed + 34) - 0.5) * 1.15
+  const wx0 = Math.floor(x0 + tx + warpX)
+  const wy0 = Math.floor(y0 + ty + warpY)
+  const wtx = x0 + tx + warpX - wx0
+  const wty = y0 + ty + warpY - wy0
+  const w00 = terrainWeights(tileOrOcean(state, wx0, wy0))
+  const w10 = terrainWeights(tileOrOcean(state, wx0 + 1, wy0))
+  const w01 = terrainWeights(tileOrOcean(state, wx0, wy0 + 1))
+  const w11 = terrainWeights(tileOrOcean(state, wx0 + 1, wy0 + 1))
+  const sxBlend = smoother(wtx)
+  const syBlend = smoother(wty)
+  let grassW = lerp(lerp(w00.grass, w10.grass, sxBlend), lerp(w01.grass, w11.grass, sxBlend), syBlend)
+  let sandW = lerp(lerp(w00.sand, w10.sand, sxBlend), lerp(w01.sand, w11.sand, sxBlend), syBlend)
+  let dirtW = lerp(lerp(w00.dirt, w10.dirt, sxBlend), lerp(w01.dirt, w11.dirt, sxBlend), syBlend)
+  let rockW = lerp(lerp(w00.rock, w10.rock, sxBlend), lerp(w01.rock, w11.rock, sxBlend), syBlend)
+  const biomeNoise = fbm(sx * 0.018, sy * 0.02, state.seed + 41)
+  grassW *= 0.82 + biomeNoise * 0.36
+  dirtW *= 0.78 + (1 - biomeNoise) * 0.4
+  sandW *= 0.86 + valueNoise(sx * 0.03, sy * 0.028, state.seed + 9) * 0.28
+  const grass = sampleGround(ground.grass, sx, sy, state.seed)
+  const sand = sampleGround(ground.sand, sx + 37, sy + 19, state.seed + 5)
+  const dirt = sampleGround(ground.dirt, sx + 11, sy + 53, state.seed + 8)
+  const rock = sampleGround(ground.rock, sx + 71, sy + 29, state.seed + 13)
   const total = Math.max(0.001, grassW + sandW + dirtW + rockW)
   let r = (grass.r * grassW + sand.r * sandW + dirt.r * dirtW + rock.r * rockW) / total
   let g = (grass.g * grassW + sand.g * sandW + dirt.g * dirtW + rock.g * rockW) / total
   let b = (grass.b * grassW + sand.b * sandW + dirt.b * dirtW + rock.b * rockW) / total
   const shade = lerp(
-    lerp(canopyShade(tileOrOcean(state, x0, y0)), canopyShade(tileOrOcean(state, x0 + 1, y0)), sxBlend),
-    lerp(canopyShade(tileOrOcean(state, x0, y0 + 1)), canopyShade(tileOrOcean(state, x0 + 1, y0 + 1)), sxBlend),
-    syBlend,
+    lerp(canopyShade(tileOrOcean(state, x0, y0)), canopyShade(tileOrOcean(state, x0 + 1, y0)), smoother(tx)),
+    lerp(canopyShade(tileOrOcean(state, x0, y0 + 1)), canopyShade(tileOrOcean(state, x0 + 1, y0 + 1)), smoother(tx)),
+    smoother(ty),
   )
-  return { r: r * shade, g: g * shade, b: b * shade }
+  const dapple = 0.94 + fbm(sx * 0.035, sy * 0.04, state.seed + 55) * 0.12
+  return { r: r * shade * dapple, g: g * shade * dapple, b: b * shade * dapple }
 }
 
 function canopyShade(tile: Tile): number {
@@ -371,9 +422,20 @@ function terrainWeights(tile: Tile): { grass: number; sand: number; dirt: number
   return { grass: 1, sand: 0, dirt: 0, rock: 0 }
 }
 
-function sampleGround(image: ImageData, sx: number, sy: number): { r: number; g: number; b: number } {
-  const u = sx * 0.42
-  const v = sy * 0.42
+function sampleGround(image: ImageData, sx: number, sy: number, seed = 1): { r: number; g: number; b: number } {
+  const warpX = (valueNoise(sx * 0.009, sy * 0.011, seed) - 0.5) * 48
+  const warpY = (valueNoise(sx * 0.01, sy * 0.008, seed + 3) - 0.5) * 48
+  const fine = sampleGroundAt(image, (sx + warpX) * 0.39, (sy + warpY) * 0.39)
+  const coarse = sampleGroundAt(image, (sx - warpY * 0.4) * 0.17 + 80, (sy + warpX * 0.4) * 0.17 + 40)
+  const mix = 0.62 + valueNoise(sx * 0.02, sy * 0.018, seed + 6) * 0.16
+  return {
+    r: lerp(fine.r, coarse.r, 1 - mix),
+    g: lerp(fine.g, coarse.g, 1 - mix),
+    b: lerp(fine.b, coarse.b, 1 - mix),
+  }
+}
+
+function sampleGroundAt(image: ImageData, u: number, v: number): { r: number; g: number; b: number } {
   const x0 = Math.floor(u)
   const y0 = Math.floor(v)
   const tx = u - x0
@@ -519,34 +581,95 @@ function paintVillageYards(
   scale = terrainScale(state.width),
 ): void {
   const hq = state.buildings.find((b) => b.kind === 'hq')
+  if (!hq) return
   for (const building of state.buildings) {
-    if (building.kind !== 'village' && building.kind !== 'hq') continue
+    if (building.kind !== 'village') continue
     const pos = isoToScreen(building.x, building.y, 0)
+    const from = isoToScreen(hq.x, hq.y, 0)
+    ctx.strokeStyle = 'rgba(138, 108, 64, 0.28)'
+    ctx.lineWidth = Math.max(1.4, 3.2 * scale)
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo((from.sx - originX) * scale, (from.sy - originY) * scale)
+    ctx.quadraticCurveTo(
+      ((from.sx + pos.sx) / 2 - originX + 12) * scale,
+      ((from.sy + pos.sy) / 2 - originY - 8) * scale,
+      (pos.sx - originX) * scale,
+      (pos.sy - originY) * scale,
+    )
+    ctx.stroke()
+  }
+}
+
+function paintGroundDetails(
+  ctx: CanvasRenderingContext2D,
+  state: SimState,
+  originX: number,
+  originY: number,
+  scale: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): void {
+  for (const tile of state.tiles) {
+    if (tile.x < x0 - 1 || tile.y < y0 - 1 || tile.x >= x1 + 1 || tile.y >= y1 + 1) continue
+    if (tile.kind === 'ocean' || tile.kind === 'river') continue
+    const pos = isoToScreen(tile.x, tile.y, tile.elevation)
     const x = (pos.sx - originX) * scale
     const y = (pos.sy - originY) * scale
-    const yard = ctx.createRadialGradient(x, y, 2, x, y, 23)
-    yard.addColorStop(0, 'rgba(186, 150, 92, 0.55)')
-    yard.addColorStop(1, 'rgba(186, 150, 92, 0)')
-    ctx.fillStyle = yard
-    ctx.beginPath()
-    ctx.ellipse(x, y + 2, 24, 11, 0, 0, Math.PI * 2)
-    ctx.fill()
-    if (hq && building.kind === 'village') {
-      const from = isoToScreen(hq.x, hq.y, 0)
-      ctx.strokeStyle = 'rgba(150, 116, 70, 0.35)'
-      ctx.lineWidth = 3
+    const roll = hash2(tile.x, tile.y, state.seed + 70)
+    if ((tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'forest') && roll > 0.38) {
+      const tufts = 2 + Math.floor(hash2(tile.y, tile.x, state.seed + 71) * 3)
+      ctx.strokeStyle = tile.kind === 'clearing' ? 'rgba(92, 78, 42, 0.28)' : 'rgba(58, 96, 42, 0.34)'
+      ctx.lineWidth = Math.max(0.7, 1.15 * scale)
       ctx.lineCap = 'round'
+      for (let i = 0; i < tufts; i++) {
+        const ox = (hash2(tile.x, i, state.seed + 72) - 0.5) * 18 * scale
+        const oy = (hash2(tile.y, i, state.seed + 73) - 0.5) * 8 * scale
+        const h = (3.2 + hash2(i, tile.x, state.seed + 74) * 3.4) * scale
+        ctx.beginPath()
+        ctx.moveTo(x + ox, y + oy)
+        ctx.quadraticCurveTo(x + ox + 1.2 * scale, y + oy - h * 0.6, x + ox + (hash2(i, tile.y, state.seed) - 0.5) * 3 * scale, y + oy - h)
+        ctx.stroke()
+      }
+    }
+    const nearForest = neighbors(state, tile).some((n) => n.kind === 'forest' || n.kind === 'jungle')
+    if (nearForest && hash2(tile.x, tile.y, state.seed + 80) > 0.55) {
+      ctx.fillStyle = hash2(tile.y, tile.x, state.seed + 81) > 0.5 ? 'rgba(168, 122, 48, 0.34)' : 'rgba(92, 118, 46, 0.3)'
+      for (let i = 0; i < 3; i++) {
+        const ox = (hash2(tile.x, i, state.seed + 82) - 0.5) * 16 * scale
+        const oy = (hash2(tile.y, i, state.seed + 83) - 0.5) * 7 * scale
+        ctx.beginPath()
+        ctx.ellipse(x + ox, y + oy, 1.6 * scale, 0.7 * scale, hash2(i, tile.x, state.seed) * 1.4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+    if ((tile.kind === 'forest' || tile.kind === 'jungle') && hash2(tile.x, tile.y, state.seed + 90) > 0.42) {
+      ctx.fillStyle = 'rgba(18, 32, 16, 0.1)'
       ctx.beginPath()
-      ctx.moveTo((from.sx - originX) * scale, (from.sy - originY) * scale)
-      ctx.quadraticCurveTo(
-        ((from.sx + pos.sx) / 2 - originX + 12) * scale,
-        ((from.sy + pos.sy) / 2 - originY - 8) * scale,
-        x,
-        y,
-      )
-      ctx.stroke()
+      ctx.moveTo(x - 7 * scale, y)
+      ctx.lineTo(x - 1 * scale, y - 3.4 * scale)
+      ctx.lineTo(x + 8 * scale, y - 0.6 * scale)
+      ctx.lineTo(x + 2 * scale, y + 2.8 * scale)
+      ctx.closePath()
+      ctx.fill()
     }
   }
+}
+
+function yardWeight(state: SimState, fx: number, fy: number): number {
+  let best = 0
+  for (const building of state.buildings) {
+    if (building.kind !== 'hq' && building.kind !== 'village') continue
+    const dist = Math.hypot(fx - building.x, fy - building.y)
+    const reach = building.kind === 'hq' ? 2.35 : 2.05
+    if (dist >= reach) continue
+    const edge = 1 - dist / reach
+    const wobble = 0.82 + valueNoise(fx * 1.8, fy * 1.8, state.seed + building.x) * 0.28
+    best = Math.max(best, smoother(edge) * wobble)
+  }
+  return best
 }
 
 function distanceField(state: SimState, match: (tile: Tile) => boolean): Float32Array {

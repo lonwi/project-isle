@@ -75,6 +75,55 @@ function nearestSurveyJungle(state: SimState): { x: number; y: number } | null {
   return best
 }
 
+function surveyToastText(detail: string | undefined, t: (key: MessageKey, vars?: Record<string, string | number>) => string): string {
+  if (!detail) return t('alert.survey')
+  if (detail.startsWith('empty:')) {
+    const [x, y] = detail.slice(6).split(',')
+    return t('survey.empty', { x, y, bio: 6 })
+  }
+  const parts = detail.split('|').map((part) => {
+    const [kind, coords] = part.split(':')
+    const [x, y] = (coords ?? '').split(',')
+    if (kind === 'gold' || kind === 'coal' || kind === 'iron' || kind === 'oil' || kind === 'timber') {
+      return t('survey.deposit', { name: t(`deposit.${kind}` as MessageKey), x, y })
+    }
+    return t('survey.site', { name: t(`site.${kind}` as MessageKey), x, y })
+  })
+  return parts.join(' · ')
+}
+
+function discoveredSites(state: SimState): { x: number; y: number; labelKey: MessageKey }[] {
+  const out: { x: number; y: number; labelKey: MessageKey }[] = []
+  for (const tile of state.tiles) {
+    if (tile.discovered && tile.hiddenSite) out.push({ x: tile.x, y: tile.y, labelKey: `site.${tile.hiddenSite}` as MessageKey })
+    else if (tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) {
+      out.push({ x: tile.x, y: tile.y, labelKey: `deposit.${tile.deposit}` as MessageKey })
+    }
+  }
+  return out
+}
+
+function constructionOnTile(state: SimState, x: number, y: number) {
+  for (const agent of state.agents) {
+    const task = agent.tasks[0]
+    if (task?.kind === 'build' && task.x === x && task.y === y) {
+      const working = !agent.moving && agent.x === x && agent.y === y
+      const pct = working ? Math.round((agent.progress / Math.max(1, agent.progressMax)) * 100) : 0
+      return { agent, task, pct, eta: Math.max(0, agent.progressMax - agent.progress) }
+    }
+  }
+  return null
+}
+
+function surveyedPercent(state: SimState): number {
+  const land = state.tiles.filter((tile) => tile.kind !== 'ocean')
+  if (land.length === 0) return 0
+  const surveyed = land.filter((tile) => tile.surveyed).length
+  if (surveyed === 0) return 0
+  const raw = (surveyed / land.length) * 100
+  return raw < 1 ? 1 : Math.round(raw)
+}
+
 function locationForTile(state: SimState, x: number, y: number): 'ocean' | 'jungle' | 'logging' | 'village' | 'river' | 'lodge' | 'hq' {
   const building = state.buildings.find((item) => item.x === x && item.y === y)
   if (building?.kind === 'village') return 'village'
@@ -139,6 +188,7 @@ export function GameApp() {
   const audioRef = useRef(new AudioEngine())
   const fileRef = useRef<HTMLInputElement>(null)
   const hudClock = useRef(0)
+  const localeRef = useRef<Locale>(readStoredLocale())
   const eligibleCache = useRef<{ key: string; tiles: ReturnType<Simulation['getEligibleTiles']> }>({ key: '', tiles: [] })
   const uiRef = useRef({
     selectedAgentId: 'scout-1' as string | null,
@@ -218,7 +268,13 @@ export function GameApp() {
     window.setTimeout(() => setHud((prev) => ({ ...prev, toast: null })), 2200)
   }, [locale])
 
+  const toastText = useCallback((text: string) => {
+    setHud((prev) => ({ ...prev, toast: text }))
+    window.setTimeout(() => setHud((prev) => ({ ...prev, toast: null })), 2800)
+  }, [])
+
   useEffect(() => {
+    localeRef.current = locale
     document.documentElement.lang = locale
     document.title = translate(locale, 'game.title')
     storeLocale(locale)
@@ -244,6 +300,16 @@ export function GameApp() {
     const onHover = (x: number, y: number) => {
       uiRef.current.hover = { x, y }
     }
+    const onCancel = () => {
+      if (uiRef.current.tool === 'build') {
+        uiRef.current.tool = 'inspect'
+        pushHud({ pendingAction: null })
+        return
+      }
+      uiRef.current.selectedAgentId = null
+      uiRef.current.tool = 'inspect'
+      pushHud({ pendingAction: null })
+    }
 
     renderer
       .init()
@@ -252,7 +318,10 @@ export function GameApp() {
           renderer.destroy()
           return
         }
-        renderer.setHandlers(onTile, onHover)
+        renderer.setHandlers(onTile, onHover, onCancel)
+        if (import.meta.env.DEV) {
+          ;(window as unknown as { __selva?: unknown }).__selva = { renderer, simRef, uiRef }
+        }
         setReady(true)
         const loop = (now: number) => {
           if (!alive) return
@@ -279,14 +348,24 @@ export function GameApp() {
             eligibleCache.current = { key: eligibleKey, tiles }
           }
           const eligible = eligibleCache.current.tiles
+          const hover = uiRef.current.hover
+          let buildPreview = null as { kind: typeof uiRef.current.buildKind; valid: boolean; reason: string | null } | null
+          let reasonLabel: string | null = null
+          if (uiRef.current.tool === 'build' && hover) {
+            const place = sim.buildPlacement(uiRef.current.buildKind, hover.x, hover.y)
+            buildPreview = { kind: uiRef.current.buildKind, valid: place.valid, reason: place.reason }
+            reasonLabel = place.reason ? translate(localeRef.current, place.reason as MessageKey) : null
+          }
           renderer.frame(
             sim.getState(),
             {
               selectedAgentId: selected,
               overlay: uiRef.current.overlay,
               eligible,
-              hover: uiRef.current.hover,
+              hover,
               guideTiles: guideTilesRef.current,
+              buildPreview,
+              reasonLabel,
             },
             dt,
           )
@@ -345,9 +424,18 @@ export function GameApp() {
     const sim = simRef.current
     const state = sim.getState()
     const agent = state.agents.find((a) => a.id === uiRef.current.selectedAgentId)
+    const tile = state.tiles[y * state.width + x]
     setHud((prev) => ({ ...prev, selectedTile: { x, y }, pendingAction: null }))
     audioRef.current.playArrival(locationForTile(state, x, y))
     audioRef.current.setLocation(locationForTile(state, x, y))
+
+    const water = tile?.kind === 'ocean' || (tile?.kind === 'river' && !state.buildings.some((building) => building.kind === 'road' && building.x === x && building.y === y))
+    if (water && uiRef.current.tool !== 'build') {
+      uiRef.current.selectedAgentId = null
+      uiRef.current.tool = 'inspect'
+      pushHud({ pendingAction: null, selectedTile: { x, y } })
+      return
+    }
 
     if (uiRef.current.tool === 'build' && agent && (agent.role === 'builder' || (agent.skills.construction ?? 0) > 0)) {
       const result = sim.dispatch({
@@ -411,7 +499,13 @@ export function GameApp() {
       if (e.key === '3') simRef.current.setSpeed(3)
       if (e.key === '0') simRef.current.setSpeed(0)
       if (e.key === 'Escape') {
+        if (uiRef.current.tool === 'build') {
+          uiRef.current.tool = 'inspect'
+          pushHud({ pendingAction: null })
+          return
+        }
         uiRef.current.selectedAgentId = null
+        uiRef.current.tool = 'inspect'
         pushHud({ pendingAction: null })
       }
       const step = 36
@@ -431,13 +525,23 @@ export function GameApp() {
   const selectedBuilding = hud.selectedTile
     ? hud.sim.buildings.find((b) => b.x === hud.selectedTile?.x && b.y === hud.selectedTile?.y)
     : null
+  const selectedConstruction = hud.selectedTile ? constructionOnTile(hud.sim, hud.selectedTile.x, hud.selectedTile.y) : null
+  const surveyPct = surveyedPercent(hud.sim)
+  const foundSites = discoveredSites(hud.sim)
+  const builderTask = selectedAgent?.tasks[0]?.kind === 'build' ? selectedAgent.tasks[0] : null
+  const builderPct = selectedAgent && builderTask && !selectedAgent.moving
+    ? Math.round((selectedAgent.progress / Math.max(1, selectedAgent.progressMax)) * 100)
+    : 0
 
   const latestAlert = hud.sim.alerts[hud.sim.alerts.length - 1]
   const prevAlertId = useRef<string | null>(null)
   useEffect(() => {
     if (!latestAlert || latestAlert.id === prevAlertId.current) return
     prevAlertId.current = latestAlert.id
-    if (latestAlert.kind === 'discovery') audioRef.current.play('discover')
+    if (latestAlert.kind === 'discovery' || latestAlert.kind === 'survey') {
+      audioRef.current.play('discover')
+      if (latestAlert.kind === 'survey') toastText(surveyToastText(latestAlert.detail, t))
+    }
     else if (latestAlert.kind === 'build_complete') audioRef.current.play('build')
     else if (latestAlert.kind === 'grant' || latestAlert.kind === 'mission_won') audioRef.current.play('trust')
     else if (latestAlert.kind === 'crisis' || latestAlert.kind === 'trust_low') audioRef.current.play('crisis')
@@ -450,13 +554,22 @@ export function GameApp() {
     pushHud()
   }
 
+  const deselectAgent = () => {
+    uiRef.current.selectedAgentId = null
+    uiRef.current.tool = 'inspect'
+    audioRef.current.play('click')
+    pushHud({ pendingAction: null })
+  }
+
   const selectAgent = (id: string) => {
     audioRef.current.unlock()
     uiRef.current.selectedAgentId = id
     const role = simRef.current.getState().agents.find((a) => a.id === id)?.role
     if (role === 'builder') uiRef.current.tool = 'build'
-    else if (role === 'scout') uiRef.current.tool = 'explore'
-    else uiRef.current.tool = 'inspect'
+    else if (role === 'scout') {
+      uiRef.current.tool = 'explore'
+      uiRef.current.overlay = 'survey'
+    } else uiRef.current.tool = 'inspect'
     audioRef.current.play('click')
     pushHud()
   }
@@ -468,13 +581,15 @@ export function GameApp() {
     rendererRef.current?.focusTile(agent.x, agent.y)
   }
 
-  const agentStatusText = (agent: { moving: boolean; tasks: { kind: TaskKind }[] }) => {
+  const agentStatusText = (agent: { moving: boolean; tasks: { kind: TaskKind }[]; x: number; y: number }) => {
     const mood = agentMood(agent)
     if (mood === 'moving') return t('agent.moving')
     if (mood === 'working') {
       const task = agent.tasks[0]
       return task ? t(`task.${task.kind}` as MessageKey) : t('agent.working')
     }
+    const hq = hud.sim.buildings.find((building) => building.kind === 'hq')
+    if (hq && (agent.x !== hq.x || agent.y !== hq.y)) return t('agent.waiting')
     return t('agent.idle')
   }
 
@@ -622,9 +737,9 @@ export function GameApp() {
               <button
                 key={agent.id}
                 className={`agent-chip ${agent.role} ${selected ? 'on' : ''}`}
-                title={`${agent.name} — ${agentStatusText(agent)}`}
+                title={`${agent.name} — ${agentStatusText(agent)}. ${t('hud.agentHint')}`}
                 onClick={() => {
-                  if (selected) focusAgent(agent.id)
+                  if (selected) deselectAgent()
                   else selectAgent(agent.id)
                 }}
                 onDoubleClick={() => focusAgent(agent.id)}
@@ -672,7 +787,7 @@ export function GameApp() {
         <button className={showHq ? 'on' : ''} title={t('hud.hq')} onClick={() => setShowHq((v) => !v)}><span> HQ</span><small>{t('hud.hq')}</small></button>
         <button className={hud.tool === 'build' ? 'on' : ''} title={t('tool.build')} onClick={() => { uiRef.current.tool = 'build'; uiRef.current.selectedAgentId = 'builder-1'; pushHud() }}><span>⌂</span><small>{t('tool.build.short')}</small></button>
         <button className={hud.tool === 'forest' ? 'on' : ''} title={t('tool.forest')} onClick={() => { uiRef.current.tool = 'forest'; uiRef.current.selectedAgentId = 'scout-1'; pushHud() }}><span>♣</span><small>{t('tool.forest.short')}</small></button>
-        <button className={hud.tool === 'explore' ? 'on' : ''} title={t('tool.explore')} onClick={() => { uiRef.current.tool = 'explore'; uiRef.current.selectedAgentId = 'scout-1'; pushHud() }}><span>◉</span><small>{t('tool.explore.short')}</small></button>
+        <button className={hud.tool === 'explore' || hud.overlay === 'survey' ? 'on' : ''} title={t('tool.explore')} onClick={() => { uiRef.current.tool = 'explore'; uiRef.current.selectedAgentId = 'scout-1'; uiRef.current.overlay = 'survey'; pushHud() }}><span>◉</span><small>{t('tool.explore.short')}</small></button>
       </nav>
 
       {hud.tool === 'build' && (
@@ -728,6 +843,7 @@ export function GameApp() {
 
       {selectedAgent && (
         <aside className="agent-card glass">
+          <button className="card-close" title={t('hud.deselect')} onClick={() => deselectAgent()}>×</button>
           <div className="agent-card-head">
             <span className="portrait inspector-portrait">
               <AgentPortrait role={selectedAgent.role} catalogId={selectedAgent.catalogId} />
@@ -741,6 +857,9 @@ export function GameApp() {
             </div>
           </div>
           <p className="muted">{agentBio(selectedAgent.catalogId, selectedAgent.role)}</p>
+          {builderTask?.buildingKind && (
+            <p className="build-progress-line">{t('build.working', { name: t(`build.${builderTask.buildingKind}` as MessageKey), pct: builderPct })}</p>
+          )}
           {Object.entries(selectedAgent.skills).map(([skill, value]) => (
             <div className="skill-bar" key={skill}>
               <span>{t(`skill.${skill}` as MessageKey)}</span>
@@ -752,6 +871,19 @@ export function GameApp() {
           {selectedAgent.progressMax > 0 && (
             <div className="bar"><span style={{ width: `${Math.round((selectedAgent.progress / selectedAgent.progressMax) * 100)}%` }} /></div>
           )}
+          {selectedAgent.role === 'scout' && (
+            <div className="survey-summary">
+              <p>{t('survey.progress', { pct: surveyPct })}</p>
+              <div className="bar"><span style={{ width: `${surveyPct}%` }} /></div>
+              <div className="site-list">
+                {foundSites.slice(0, 6).map((site) => (
+                  <button key={`${site.x},${site.y}`} onClick={() => rendererRef.current?.focusTile(site.x, site.y)}>
+                    {t(site.labelKey)} ({site.x}, {site.y})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="agent-card-actions">
             <button onClick={() => focusAgent(selectedAgent.id)}>{t('hud.focus')}</button>
             <button onClick={() => { simRef.current.cancelTasks(selectedAgent.id); pushHud() }}>{t('hud.cancel')}</button>
@@ -759,8 +891,29 @@ export function GameApp() {
         </aside>
       )}
 
+      {hud.overlay === 'survey' && (
+        <aside className="survey-card glass">
+          <h3>{t('survey.title')}</h3>
+          <p>{t('survey.progress', { pct: surveyPct })}</p>
+          <div className="bar"><span style={{ width: `${surveyPct}%` }} /></div>
+          <ul className="survey-legend">
+            <li><i className="surveyed" />{t('survey.surveyed')}</li>
+            <li><i className="unsurveyed" />{t('survey.unsurveyed')}</li>
+            <li><i className="found" />{t('survey.sites')}</li>
+          </ul>
+          <div className="site-list">
+            {foundSites.length === 0 && <p className="muted">{t('survey.none')}</p>}
+            {foundSites.map((site) => (
+              <button key={`${site.x},${site.y}`} onClick={() => rendererRef.current?.focusTile(site.x, site.y)}>
+                {t(site.labelKey)} ({site.x}, {site.y})
+              </button>
+            ))}
+          </div>
+        </aside>
+      )}
+
       {(selectedTile || selectedBuilding) && (
-        <aside className="tile-card glass">
+        <aside className={`tile-card glass ${selectedAgent ? '' : 'solo'}`}>
           <h3>{t('panel.tile')}</h3>
           {selectedTile && (
             <div className="inspect">
@@ -777,6 +930,9 @@ export function GameApp() {
               {selectedTile.discovered && selectedTile.hiddenSite && <p>{t(`site.${selectedTile.hiddenSite}` as MessageKey)}</p>}
               {hud.selectedAgentId && selectedTile && (
                 <p className="muted">{t('task.survey.reward', { bio: simRef.current.surveyPreview(selectedTile.x, selectedTile.y).biodiversity })}</p>
+              )}
+              {selectedConstruction && selectedConstruction.task.buildingKind && (
+                <p>{t('build.site', { name: t(`build.${selectedConstruction.task.buildingKind}` as MessageKey), builder: selectedConstruction.agent.name, pct: selectedConstruction.pct, eta: simRef.current.etaTicks(selectedConstruction.agent.id) })}</p>
               )}
             </div>
           )}
@@ -830,7 +986,7 @@ export function GameApp() {
         </aside>
       )}
 
-      {latestAlert && (
+      {latestAlert && latestAlert.kind !== 'survey' && (
         <div className="alert-card glass">
           {t(`alert.${latestAlert.kind}` as MessageKey)}
         </div>
