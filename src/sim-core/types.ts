@@ -193,6 +193,10 @@ export interface CycleStats {
   exportIncome: number
   sawmillPlanks: number
   mineOutput: number
+  stipend: number
+  wages: number
+  hqUpkeep: number
+  buildingUpkeep: number
 }
 
 export interface EligibleTile {
@@ -245,6 +249,10 @@ export interface SimState {
   cycleProgress: number
   lastCycle: CycleStats
   accMs: number
+  pendingGrant: number
+  lastOneTimeSpend: number
+  lastOneTimeGain: number
+  starterPaid: { survey: boolean; build: boolean; village: boolean }
 }
 
 export type CommandResult =

@@ -108,7 +108,7 @@ export function catalogById(catalogId: string): CatalogAgent | undefined {
 export function wageFor(skills: Partial<Record<SkillId, number>>): number {
   const ratings = Object.values(skills)
   const avg = ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : 50
-  return Math.max(3, Math.round(3 + ratings.length + avg / 40))
+  return avg >= 75 ? 3 : 2
 }
 
 export function hasSkill(skills: Partial<Record<SkillId, number>> | undefined, skill: SkillId): boolean {

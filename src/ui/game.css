@@ -111,14 +111,17 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .tool-rail {
   position: absolute;
   left: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 88px;
+  bottom: 240px;
+  transform: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px;
   border-radius: 18px;
   z-index: 5;
+  max-height: calc(100vh - 328px);
+  overflow-y: auto;
 }
 .tool-rail button {
   width: 68px; min-height: 48px; font-size: 16px;
@@ -271,9 +274,20 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   padding: 12px 14px;
   width: min(320px, calc(100% - 24px));
 }
-.stat-pop { top: 92px; left: 92px; }
+.stat-pop { top: 92px; left: 92px; max-height: calc(100vh - 24px); overflow: auto; }
 .hq-panel { top: 92px; right: 12px; max-height: calc(100% - 120px); overflow: auto; width: min(360px, calc(100% - 24px)); }
 .hq-row { display: grid; grid-template-columns: 40px 1fr auto; gap: 8px; align-items: start; margin: 8px 0; }
+.hq-row > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.hq-row strong { display: block; line-height: 1.2; }
+.hq-status {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
 .hq-actions { display: flex; flex-direction: column; gap: 4px; }
 .skill-bar { display: grid; grid-template-columns: 88px 1fr; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); }
 .game-canvas { touch-action: none; }
@@ -288,8 +302,19 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   .mission-card { top: 188px; bottom: auto; right: 8px; width: min(220px, calc(100% - 86px)); }
   .agent-card, .tile-card { left: 88px; right: 8px; width: auto; }
   .tile-card { bottom: 168px; }
-  .tool-rail { top: auto; bottom: 16px; transform: none; }
-  .tool-rail button { width: 52px; }
+  .tool-rail {
+    top: auto;
+    bottom: 16px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    flex-direction: row;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .tool-rail button { width: 52px; flex: 0 0 auto; }
+  .stat-pop { max-width: calc(100% - 24px); }
   .guide-card { left: 12px; top: 132px; }
   .alert-card { top: 128px; }
   .popover { left: 12px; right: 12px; width: auto; top: 132px; }

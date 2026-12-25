@@ -80,6 +80,18 @@ export function migrateState(state: SimState): SimState {
     exportIncome: state.lastCycle?.exportIncome ?? 0,
     sawmillPlanks: state.lastCycle?.sawmillPlanks ?? 0,
     mineOutput: state.lastCycle?.mineOutput ?? 0,
+    stipend: state.lastCycle?.stipend ?? 0,
+    wages: state.lastCycle?.wages ?? 0,
+    hqUpkeep: state.lastCycle?.hqUpkeep ?? 0,
+    buildingUpkeep: state.lastCycle?.buildingUpkeep ?? 0,
+  }
+  state.pendingGrant = state.pendingGrant ?? 0
+  state.lastOneTimeSpend = state.lastOneTimeSpend ?? 0
+  state.lastOneTimeGain = state.lastOneTimeGain ?? 0
+  state.starterPaid = state.starterPaid ?? {
+    survey: state.tiles.some((tile) => tile.surveyed),
+    build: state.buildings.some((building) => building.kind === 'logging_camp' || building.kind === 'sawmill'),
+    village: (state.village?.training ?? 0) > 0,
   }
   if (!Array.isArray(state.discoveries)) state.discoveries = []
   if (!Array.isArray(state.alerts)) state.alerts = []
@@ -111,7 +123,7 @@ function migrateAgent(agent: Agent): void {
   agent.catalogId = agent.catalogId ?? defaultCatalog(role)
   agent.name = agent.name ?? defaultName(role)
   agent.skills = agent.skills ?? defaultSkills(role)
-  agent.upkeep = agent.upkeep || wageFor(agent.skills)
+  agent.upkeep = wageFor(agent.skills)
   agent.path = agent.path ?? []
   agent.tasks = agent.tasks ?? []
 }

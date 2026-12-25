@@ -8,9 +8,11 @@ import {
   MAX_QUEUE,
   MAX_STAFF,
   MIN_STAFF,
+  MISSION_STIPEND,
   MOVE_TICKS,
   SAVE_VERSION,
   START,
+  STARTER_BONUS,
   TASK_TICKS,
   TICK_MS,
   TRAIN_GAIN,
@@ -135,11 +137,13 @@ export class Simulation {
         return { ok: false, reason: 'err.cannot_afford' }
       }
       this.state.emu -= cost.emu
+      this.noteOneTimeSpend(cost.emu)
       this.state.timber -= cost.timber
     }
     if (req.kind === 'upgrade') {
       if (this.state.emu < 50 || this.state.timber < 4) return { ok: false, reason: 'err.cannot_afford' }
       this.state.emu -= 50
+      this.noteOneTimeSpend(50)
       this.state.timber -= 4
     }
     agent.tasks.push({
@@ -198,6 +202,7 @@ export class Simulation {
     if (choice === 'social') {
       if (this.state.emu < 60) return { ok: false, reason: 'err.cannot_afford' }
       this.state.emu -= 60
+      this.noteOneTimeSpend(60)
       village.trust = clamp(village.trust + 18, 0, 100)
       village.happiness = clamp(village.happiness + 10, 0, 100)
       this.state.worldOpinion = clamp(this.state.worldOpinion + 6, 0, 100)
@@ -213,6 +218,7 @@ export class Simulation {
       }
     } else {
       this.state.emu += 90
+      this.noteOneTimeGain(90)
       village.trust = clamp(village.trust - 12, 0, 100)
       this.state.worldOpinion = clamp(this.state.worldOpinion - 15, 0, 100)
       village.prosperity = clamp(village.prosperity + 6, 0, 100)
@@ -329,6 +335,7 @@ export class Simulation {
       tile.surveyed = true
       this.revealDeposits(x, y, 2)
       this.revealDiscoveries(x, y, 1)
+      this.payStarterBonus('survey')
     } else if (kind === 'reforest') {
       if (tile.kind === 'clearing' || tile.kind === 'grass') tile.kind = 'forest'
       tile.forestHealth = clamp(tile.forestHealth + 22, 0, 100)
@@ -354,6 +361,7 @@ export class Simulation {
       })
       if (buildingKind === 'road' && tile.kind === 'jungle') tile.explored = true
       this.pushAlert('build_complete', x, y)
+      if (buildingKind === 'logging_camp' || buildingKind === 'sawmill') this.payStarterBonus('build')
     } else if (kind === 'upgrade') {
       const building = this.state.buildings.find((b) => b.x === x && b.y === y && b.kind !== 'road')
       if (building) building.level += 1
@@ -365,6 +373,7 @@ export class Simulation {
       this.state.village.efficiency = clamp(this.state.village.efficiency + 6, 0, 100)
       this.state.village.population = Math.min(220, this.state.village.population + 8)
       this.unlockLabor()
+      this.payStarterBonus('village')
     } else if (kind === 'build_trust') {
       this.state.village.trust = clamp(this.state.village.trust + 9, 0, 100)
       this.state.village.happiness = clamp(this.state.village.happiness + 6, 0, 100)
@@ -372,6 +381,7 @@ export class Simulation {
       if (this.state.grantCooldown <= 0 && this.state.village.trust >= 50 && this.state.biodiversity >= 55) {
         const grant = 70 + this.state.village.training * 8
         this.state.emu += grant
+        this.state.pendingGrant += grant
         this.state.lastCycle.grant = grant
         this.state.grantCooldown = 8
         this.state.worldOpinion = clamp(this.state.worldOpinion + 2, 0, 100)
@@ -389,17 +399,25 @@ export class Simulation {
       upkeep: 0,
       timberHarvested: 0,
       lodgeIncome: 0,
-      grant: 0,
+      grant: this.state.pendingGrant,
       exportIncome: 0,
       sawmillPlanks: 0,
       mineOutput: 0,
+      stipend: MISSION_STIPEND,
+      wages: 0,
+      hqUpkeep: 0,
+      buildingUpkeep: 0,
     }
+    this.state.pendingGrant = 0
+    this.state.emu += MISSION_STIPEND
+    stats.income += MISSION_STIPEND
     if (this.state.grantCooldown > 0) this.state.grantCooldown -= 1
     if (this.state.crisisCooldown > 0) this.state.crisisCooldown -= 1
 
     this.flowResources()
 
     for (const agent of this.state.agents) {
+      stats.wages += agent.upkeep
       stats.upkeep += agent.upkeep
     }
 
@@ -445,6 +463,7 @@ export class Simulation {
       }
       this.state.emu -= upkeep
       stats.upkeep += upkeep
+      stats.buildingUpkeep += upkeep
       const harvest = Math.min(3 + camp.level, remaining)
       this.harvest(groves, harvest)
       this.state.timber += harvest
@@ -473,6 +492,7 @@ export class Simulation {
       }
       this.state.emu -= upkeep
       stats.upkeep += upkeep
+      stats.buildingUpkeep += upkeep
       this.state.village.food = Math.max(0, this.state.village.food - 2)
       const local = this.localEcology(lodge.x, lodge.y, 3)
       const income = Math.round((6 + local.health * 0.08 + local.bio * 0.1) * (1 + (lodge.level - 1) * 0.25))
@@ -493,6 +513,7 @@ export class Simulation {
       }
       this.state.emu -= upkeep
       stats.upkeep += upkeep
+      stats.buildingUpkeep += upkeep
       this.restoreAround(ranger.x, ranger.y, 3, 4 + ranger.level, 3, 5)
       ranger.stalled = false
       ranger.stallReason = null
@@ -504,6 +525,7 @@ export class Simulation {
     if (this.state.emu >= hqUpkeep) {
       this.state.emu -= hqUpkeep
       stats.upkeep += hqUpkeep
+      stats.hqUpkeep += hqUpkeep
     }
 
     const agentUpkeep = this.state.agents.reduce((s, a) => s + a.upkeep, 0)
@@ -793,6 +815,7 @@ export class Simulation {
     const hq = this.state.buildings.find((b) => b.kind === 'hq')
     if (!hq) return { ok: false, reason: 'err.no_building' }
     this.state.emu -= HIRE_COST
+    this.noteOneTimeSpend(HIRE_COST)
     entry.hired = true
     const agent = makeAgent(catalog.startId ?? `agent-${catalogId}`, catalogId, hq.x, hq.y)
     agent.skills = { ...entry.skills }
@@ -824,6 +847,7 @@ export class Simulation {
     if (!trainer) return { ok: false, reason: 'err.need_employment' }
     if (this.state.emu < 20) return { ok: false, reason: 'err.cannot_afford' }
     this.state.emu -= 20
+    this.noteOneTimeSpend(20)
     for (const skill of Object.keys(trainee.skills) as (keyof typeof trainee.skills)[]) {
       trainee.skills[skill] = Math.min(100, (trainee.skills[skill] ?? 50) + TRAIN_GAIN)
     }
@@ -861,6 +885,26 @@ export class Simulation {
     return { deposits, discoveries, biodiversity: 6 }
   }
 
+  recurringBudgetDelta(): number {
+    const cycle = this.state.lastCycle
+    return cycle.income + cycle.grant - cycle.upkeep
+  }
+
+  private noteOneTimeSpend(amount: number): void {
+    if (amount > 0) this.state.lastOneTimeSpend = amount
+  }
+
+  private noteOneTimeGain(amount: number): void {
+    if (amount > 0) this.state.lastOneTimeGain = amount
+  }
+
+  private payStarterBonus(step: 'survey' | 'build' | 'village'): void {
+    if (this.state.starterPaid[step]) return
+    this.state.starterPaid[step] = true
+    this.state.emu += STARTER_BONUS
+    this.noteOneTimeGain(STARTER_BONUS)
+  }
+
   resourceBreakdown(id: StatId): ResourceBreakdown {
     const cycle = this.state.lastCycle
     if (id === 'emu') {
@@ -868,11 +912,16 @@ export class Simulation {
         id,
         value: this.state.emu,
         sources: [
+          { key: 'flow.stipend', amount: cycle.stipend },
           { key: 'flow.lodge', amount: cycle.lodgeIncome },
           { key: 'flow.export', amount: cycle.exportIncome },
           { key: 'flow.grant', amount: cycle.grant },
         ],
-        drains: [{ key: 'flow.upkeep', amount: cycle.upkeep }],
+        drains: [
+          { key: 'flow.wages', amount: cycle.wages },
+          { key: 'flow.hq', amount: cycle.hqUpkeep },
+          { key: 'flow.buildings', amount: cycle.buildingUpkeep },
+        ],
       }
     }
     if (id === 'timber') {
@@ -971,10 +1020,12 @@ export class Simulation {
     if (tile.hiddenSite === 'orchids') {
       tile.biodiversity = 100
       this.state.emu += 40
+      this.noteOneTimeGain(40)
     }
     if (tile.hiddenSite === 'ruins') {
       this.state.worldOpinion = clamp(this.state.worldOpinion + 4, 0, 100)
       this.state.emu += 25
+      this.noteOneTimeGain(25)
     }
     if (tile.hiddenSite === 'rich_deposit') {
       tile.deposit = tile.deposit ?? 'gold'
@@ -1000,6 +1051,7 @@ export class Simulation {
       }
       this.state.emu -= upkeep
       stats.upkeep += upkeep
+      stats.buildingUpkeep += upkeep
       const take = Math.min(2 + mill.level, this.state.timber)
       this.state.timber -= take
       const planks = take
@@ -1034,6 +1086,7 @@ export class Simulation {
       }
       this.state.emu -= upkeep
       stats.upkeep += upkeep
+      stats.buildingUpkeep += upkeep
       const take = Math.min(2 + mine.level, tile.depositAmount)
       tile.depositAmount -= take
       stats.mineOutput += take
@@ -1061,6 +1114,7 @@ export class Simulation {
       }
       this.state.emu -= upkeep
       stats.upkeep += upkeep
+      stats.buildingUpkeep += upkeep
       this.state.stock.timber = this.state.timber
       if (warehouse.mode === 'export') {
         const sellTimber = Math.min(4, this.state.timber)
@@ -1172,16 +1226,24 @@ function createInitialState(seed: number, size: number): SimState {
     nextId: 10,
     cycleProgress: 0,
     lastCycle: {
-      income: 0,
-      upkeep: 0,
+      income: MISSION_STIPEND,
+      upkeep: agents.reduce((sum, agent) => sum + agent.upkeep, 0) + UPKEEP.hq,
       timberHarvested: 0,
       lodgeIncome: 0,
       grant: 0,
       exportIncome: 0,
       sawmillPlanks: 0,
       mineOutput: 0,
+      stipend: MISSION_STIPEND,
+      wages: agents.reduce((sum, agent) => sum + agent.upkeep, 0),
+      hqUpkeep: UPKEEP.hq,
+      buildingUpkeep: 0,
     },
     accMs: 0,
+    pendingGrant: 0,
+    lastOneTimeSpend: 0,
+    lastOneTimeGain: 0,
+    starterPaid: { survey: false, build: false, village: false },
   }
   const sim = Object.create(Simulation.prototype) as Simulation
   void sim

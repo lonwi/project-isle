@@ -391,6 +391,31 @@ describe('sim-core', () => {
     expect(sim.getState().village.trust).toBeGreaterThan(trustBefore)
   })
 
+  it('keeps a fresh idle island solvent and reports only recurring budget flow', () => {
+    const sim = new Simulation(1995)
+    const start = sim.getState().emu
+    expect(start).toBeGreaterThanOrEqual(450)
+    expect(sim.getState().agents.every((agent) => agent.upkeep >= 2 && agent.upkeep <= 3)).toBe(true)
+    expect(sim.recurringBudgetDelta()).toBeGreaterThanOrEqual(0)
+    expect(sim.recurringBudgetDelta()).toBeLessThanOrEqual(4)
+    runCycles(sim, 10)
+    const idle = sim.getState()
+    expect(idle.emu).toBeGreaterThan(start - 20)
+    expect(idle.lastCycle.stipend).toBeGreaterThanOrEqual(10)
+    expect(sim.recurringBudgetDelta()).toBeGreaterThanOrEqual(-1)
+    expect(sim.recurringBudgetDelta()).toBeLessThanOrEqual(4)
+
+    const beforeHire = sim.getState().emu
+    expect(sim.hireAgent('karen-krelin').ok).toBe(true)
+    expect(sim.getState().emu).toBe(beforeHire - 40)
+    expect(sim.getState().lastOneTimeSpend).toBe(40)
+    runCycles(sim, 1)
+    const recurring = sim.recurringBudgetDelta()
+    expect(recurring).toBe(sim.getState().lastCycle.income + sim.getState().lastCycle.grant - sim.getState().lastCycle.upkeep)
+    expect(Math.abs(recurring)).toBeLessThan(40)
+    expect(sim.getState().lastCycle.upkeep).toBeLessThan(20)
+  })
+
   it('roundtrips a save snapshot', () => {
     const sim = new Simulation(1995)
     runTicks(sim, 12)

@@ -54,6 +54,10 @@ function formatDelta(value: number): string {
   return '±0'
 }
 
+function recurringEmuDelta(state: SimState): number {
+  return state.lastCycle.income + state.lastCycle.grant - state.lastCycle.upkeep
+}
+
 function nearestSurveyJungle(state: SimState): { x: number; y: number } | null {
   const hq = state.buildings.find((building) => building.kind === 'hq')
   if (!hq) return null
@@ -167,8 +171,16 @@ export function GameApp() {
   const [showBriefing, setShowBriefing] = useState(() => !hasLocalSave())
   const [guideCollapsed, setGuideCollapsed] = useState(false)
   const [guideDismissed, setGuideDismissed] = useState(false)
-  const [deltas, setDeltas] = useState({ emu: 0, timber: 0, food: 0, biodiversity: 0, trust: 0, labor: 0 })
+  const [deltas, setDeltas] = useState(() => ({
+    emu: recurringEmuDelta(simRef.current.getState()),
+    timber: 0,
+    food: 0,
+    biodiversity: 0,
+    trust: 0,
+    labor: 0,
+  }))
   const [statPopover, setStatPopover] = useState<StatId | null>(null)
+  const [statAnchor, setStatAnchor] = useState({ left: 92, top: 92 })
   const [showHq, setShowHq] = useState(false)
   const guideTilesRef = useRef<{ x: number; y: number }[]>([])
   const surveyedAtStart = useRef(simRef.current.getState().tiles.filter((tile) => tile.surveyed).length)
@@ -283,9 +295,10 @@ export function GameApp() {
             const snap = sim.snapshot()
             setHud((prev) => ({ ...prev, sim: snap }))
             setCameraView(renderer.getCameraView())
+            const emuDelta = recurringEmuDelta(snap)
             if (snap.cycleProgress < cycleMark.current.progress) {
               setDeltas({
-                emu: snap.emu - cycleMark.current.emu,
+                emu: emuDelta,
                 timber: snap.timber - cycleMark.current.timber,
                 food: Math.round(snap.village.food - cycleMark.current.food),
                 biodiversity: snap.biodiversity - cycleMark.current.biodiversity,
@@ -303,6 +316,7 @@ export function GameApp() {
               }
             } else {
               cycleMark.current.progress = snap.cycleProgress
+              setDeltas((prev) => (prev.emu === emuDelta ? prev : { ...prev, emu: emuDelta }))
             }
           }
           raf = requestAnimationFrame(loop)
@@ -526,7 +540,14 @@ export function GameApp() {
     setGuideDismissed(false)
     setGuideCollapsed(false)
     setShowBriefing(true)
-    setDeltas({ emu: 0, timber: 0, food: 0, biodiversity: 0, trust: 0, labor: 0 })
+    setDeltas({
+      emu: recurringEmuDelta(simRef.current.getState()),
+      timber: 0,
+      food: 0,
+      biodiversity: 0,
+      trust: 0,
+      labor: 0,
+    })
     setStatPopover(null)
     setShowHq(false)
   }
@@ -552,7 +573,14 @@ export function GameApp() {
               className={`pill ${statPopover === pill.id ? 'on' : ''}`}
               key={pill.key}
               title={t(`pill.hint.${pill.id}` as MessageKey)}
-              onClick={() => setStatPopover((prev) => (prev === pill.id ? null : pill.id))}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                const width = Math.min(320, window.innerWidth - 24)
+                const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left + rect.width / 2 - width / 2))
+                const top = Math.max(12, Math.min(window.innerHeight - 292, rect.bottom + 8))
+                setStatAnchor({ left, top })
+                setStatPopover((prev) => (prev === pill.id ? null : pill.id))
+              }}
             >
               <span className={`ico ${pill.icon}`} />
               <span className="pill-copy">
@@ -651,7 +679,7 @@ export function GameApp() {
         <p className={hud.sim.sanctuaryFound ? 'done' : ''}>{t('mission.sanctuary')} · {hud.sim.sanctuaryFound ? '1 / 1' : '0 / 1'}</p>
       </aside>
 
-      {!guideDismissed && !guideDone && (
+      {!guideDismissed && !guideDone && !statPopover && (
         <aside className={`guide-card glass ${guideCollapsed ? 'collapsed' : ''}`}>
           <div className="mission-head">
             <h2>{t('guide.title')}</h2>
@@ -942,9 +970,11 @@ export function GameApp() {
       />
 
       {statPopover && (
-        <aside className="stat-pop glass">
+        <aside className="stat-pop glass" style={{ left: statAnchor.left, top: statAnchor.top }}>
           {(() => {
             const report = simRef.current.resourceBreakdown(statPopover)
+            const onceSpend = hud.sim.lastOneTimeSpend
+            const onceGain = hud.sim.lastOneTimeGain
             return (
               <>
                 <div className="mission-head">
@@ -961,6 +991,13 @@ export function GameApp() {
                 {report.drains.map((line) => (
                   <p key={line.key}>{t(line.key as MessageKey)}: −{line.amount}</p>
                 ))}
+                {statPopover === 'emu' && (onceSpend > 0 || onceGain > 0) && (
+                  <>
+                    <strong>{t('pill.once')}</strong>
+                    {onceSpend > 0 && <p>{t('pill.onceSpend')}: −{onceSpend}</p>}
+                    {onceGain > 0 && <p>{t('pill.onceGain')}: +{onceGain}</p>}
+                  </>
+                )}
                 <strong>{t('pill.actions')}</strong>
                 <p>{t(`pill.hint.${statPopover}` as MessageKey)}</p>
               </>
@@ -981,7 +1018,7 @@ export function GameApp() {
               <span className="portrait"><AgentPortrait role={agent.role} catalogId={agent.catalogId} /></span>
               <div>
                 <strong>{agent.name}</strong>
-                <small>{agent.tasks.length > 0 ? t('agent.working') : t('agent.idle')}</small>
+                <span className="hq-status">{agent.tasks.length > 0 ? t('agent.working') : t('agent.idle')}</span>
                 {Object.entries(agent.skills).map(([skill, value]) => (
                   <div className="skill-bar" key={skill}>
                     <span>{t(`skill.${skill}` as MessageKey)}</span>
@@ -1002,7 +1039,7 @@ export function GameApp() {
               <span className="portrait"><AgentPortrait role={entry.role} catalogId={entry.catalogId} /></span>
               <div>
                 <strong>{entry.name}</strong>
-                <small>{Object.keys(entry.skills).map((skill) => t(`skill.${skill}` as MessageKey)).join(' · ')}</small>
+                <span className="hq-status">{Object.keys(entry.skills).map((skill) => t(`skill.${skill}` as MessageKey)).join(' · ')}</span>
               </div>
               <button onClick={() => { const result = simRef.current.hireAgent(entry.catalogId); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('build'); pushHud() }}>{t('hq.hire')}</button>
             </div>

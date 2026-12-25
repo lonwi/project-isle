@@ -14,9 +14,11 @@ export const MIN_STAFF = 1
 export const HIRE_COST = 40
 export const LABOR_POP = 140
 export const TRAIN_GAIN = 8
+export const MISSION_STIPEND = 12
+export const STARTER_BONUS = 24
 
 export const START = {
-  emu: 360,
+  emu: 480,
   timber: 48,
   food: 82,
   biodiversity: 72,
