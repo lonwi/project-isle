@@ -1,4 +1,5 @@
 import { Assets, Texture } from 'pixi.js'
+import { assetUrl } from '../assetUrl.ts'
 import type { SpriteId } from './spriteMap.ts'
 
 export interface SpriteMeta {
@@ -26,7 +27,7 @@ export interface AssetPack {
   ground: GroundTextures
 }
 
-const ROOT = '/assets/v04'
+const ROOT = assetUrl('assets/v04')
 
 export async function loadAssetPack(): Promise<AssetPack | null> {
   try {

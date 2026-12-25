@@ -16,6 +16,10 @@ npm test
 npm run build
 ```
 
+## GitHub Pages
+
+The same build can be served from a subpath. GitHub Pages deploys `main` to [https://lonwi.github.io/project-isle/](https://lonwi.github.io/project-isle/).
+
 ## Controls
 
 - Drag to pan, wheel to zoom, WASD / arrows to pan

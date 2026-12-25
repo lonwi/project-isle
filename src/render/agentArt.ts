@@ -1,3 +1,5 @@
+import { assetUrl } from '../assetUrl.ts'
+
 export const AGENT_ART_IDS = [
   'rick-groves',
   'bob-moon',
@@ -27,12 +29,12 @@ export function isAgentArtId(raw?: string | null): raw is AgentArtId {
 
 export function portraitUrl(raw?: string | null): string | null {
   const id = normalizeAgentId(raw)
-  return ART_SET.has(id) ? `/assets/v05/portraits/${id}.webp` : null
+  return ART_SET.has(id) ? assetUrl(`assets/v05/portraits/${id}.webp`) : null
 }
 
 export function miniUrl(raw?: string | null): string | null {
   const id = normalizeAgentId(raw)
-  return ART_SET.has(id) ? `/assets/v05/minis/${id}.webp` : null
+  return ART_SET.has(id) ? assetUrl(`assets/v05/minis/${id}.webp`) : null
 }
 
 export function agentMood(agent: { moving: boolean; tasks: readonly unknown[] }): AgentMood {

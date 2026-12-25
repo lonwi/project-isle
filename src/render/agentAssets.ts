@@ -1,4 +1,5 @@
 import { Assets, Texture } from 'pixi.js'
+import { assetUrl } from '../assetUrl.ts'
 import { AGENT_ART_IDS, normalizeAgentId } from './agentArt.ts'
 
 export interface AgentImageMeta {
@@ -20,7 +21,7 @@ export interface AgentPack {
   pins: Record<string, Texture>
 }
 
-const ROOT = '/assets/v05'
+const ROOT = assetUrl('assets/v05')
 const DEFAULT_ANCHOR: [number, number] = [0.5, 0.94]
 export const AGENT_WORLD_HEIGHT = 59
 export const PIN_SIZE = 64

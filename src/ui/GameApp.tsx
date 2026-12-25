@@ -244,6 +244,7 @@ export function GameApp() {
   const [statPopover, setStatPopover] = useState<StatId | null>(null)
   const [statAnchor, setStatAnchor] = useState({ left: 96, top: 84 })
   const [showHq, setShowHq] = useState(false)
+  const settingsSpeedRef = useRef<Speed | null>(null)
   const guideTilesRef = useRef<{ x: number; y: number }[]>([])
   const surveyedAtStart = useRef(simRef.current.getState().tiles.filter((tile) => tile.surveyed).length)
   const cycleMark = useRef({
@@ -505,17 +506,6 @@ export function GameApp() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
-        e.preventDefault()
-        audioRef.current.unlock()
-        simRef.current.togglePause()
-        audioRef.current.play('pause')
-        pushHud()
-      }
-      if (e.key === '1') simRef.current.setSpeed(1)
-      if (e.key === '2') simRef.current.setSpeed(2)
-      if (e.key === '3') simRef.current.setSpeed(3)
-      if (e.key === '0') simRef.current.setSpeed(0)
       if (e.key === 'Escape') {
         if (statPopover) {
           setStatPopover(null)
@@ -539,6 +529,18 @@ export function GameApp() {
         if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'
         pushHud({ pendingAction: null })
       }
+      if (hud.showSettings) return
+      if (e.code === 'Space') {
+        e.preventDefault()
+        audioRef.current.unlock()
+        simRef.current.togglePause()
+        audioRef.current.play('pause')
+        pushHud()
+      }
+      if (e.key === '1') simRef.current.setSpeed(1)
+      if (e.key === '2') simRef.current.setSpeed(2)
+      if (e.key === '3') simRef.current.setSpeed(3)
+      if (e.key === '0') simRef.current.setSpeed(0)
       const step = 36
       if (e.key === 'ArrowLeft' || e.key === 'a') rendererRef.current?.panBy(step, 0)
       if (e.key === 'ArrowRight' || e.key === 'd') rendererRef.current?.panBy(-step, 0)
@@ -697,6 +699,22 @@ export function GameApp() {
   }, [showBriefing, pushHud])
 
   useEffect(() => {
+    if (hud.showSettings) {
+      if (settingsSpeedRef.current == null) {
+        settingsSpeedRef.current = simRef.current.getState().speed
+        simRef.current.setSpeed(0)
+        pushHud()
+      }
+      return
+    }
+    if (settingsSpeedRef.current == null) return
+    const resume = settingsSpeedRef.current
+    settingsSpeedRef.current = null
+    if (!showBriefing) simRef.current.setSpeed(resume)
+    pushHud()
+  }, [hud.showSettings, pushHud, showBriefing])
+
+  useEffect(() => {
     setLeftTab(hud.overlay === 'survey' ? 'survey' : 'guide')
   }, [hud.overlay])
 
@@ -775,8 +793,8 @@ export function GameApp() {
         audioRef.current.unlock()
         const target = event.target as HTMLElement
         if (statPopover && !target.closest('.stat-pop') && !target.closest('.pill')) setStatPopover(null)
-        if ((hud.showSettings || hud.showAudio) && !target.closest('.popover') && !target.closest('.speed-row')) {
-          setHud((prev) => ({ ...prev, showSettings: false, showAudio: false }))
+        if (hud.showAudio && !target.closest('.popover') && !target.closest('.speed-row')) {
+          setHud((prev) => ({ ...prev, showAudio: false }))
         }
       }}
     >
@@ -784,7 +802,7 @@ export function GameApp() {
       {!ready && !webglError && <div className="boot-card">{t('game.loading')}</div>}
       {webglError && <div className="boot-card">{t('game.webgl')}</div>}
 
-      <div className="hud-layer">
+      <div className={`hud-layer ${hud.showSettings ? 'hud-hidden' : ''}`}>
       <header className="top-bar glass">
         <div className="brand">
           <span className="brand-mark" />
@@ -872,7 +890,16 @@ export function GameApp() {
             {locale === 'pl' ? 'PL / EN' : 'EN / PL'}
           </button>
           <button onClick={() => { setStatPopover(null); setHud((p) => ({ ...p, showAudio: !p.showAudio, showSettings: false })) }}>♪</button>
-          <button onClick={() => { setStatPopover(null); setHud((p) => ({ ...p, showSettings: !p.showSettings, showAudio: false })) }}>⚙</button>
+          <button
+            title={t('hud.settings')}
+            aria-label={t('hud.settings')}
+            onClick={() => {
+              setStatPopover(null)
+              setHud((p) => ({ ...p, showSettings: !p.showSettings, showAudio: false }))
+            }}
+          >
+            ⚙
+          </button>
         </div>
       </header>
 
@@ -954,55 +981,6 @@ export function GameApp() {
             {latestAlert && latestAlert.kind !== 'survey' && dismissedAlertId !== latestAlert.id && (
               <div className="alert-card glass">
                 {t(`alert.${latestAlert.kind}` as MessageKey)}
-              </div>
-            )}
-            {hud.showSettings && (
-              <div className="popover glass settings">
-                <button onClick={() => { saveLocal(simRef.current.snapshot()); toast('hud.saved') }}>{t('hud.save')}</button>
-                <div className="size-row">
-                  <span>{t('hud.islandSize')}</span>
-                  {([
-                    ['small', GAME_CONFIG.islandSizes.small],
-                    ['medium', GAME_CONFIG.islandSizes.medium],
-                    ['large', GAME_CONFIG.islandSizes.large],
-                  ] as const).map(([key, size]) => (
-                    <button
-                      key={key}
-                      className={islandSize === size ? 'on' : ''}
-                      onClick={() => {
-                        setIslandSize(size)
-                        storeIslandSize(size)
-                      }}
-                    >
-                      {t(`hud.size.${key}` as MessageKey)}
-                    </button>
-                  ))}
-                </div>
-                <button onClick={() => {
-                  try {
-                    const loaded = loadLocal()
-                    if (!loaded) return toast('hud.noSave')
-                    simRef.current = Simulation.fromState(loaded)
-                    setShowBriefing(false)
-                    toast('hud.loaded')
-                    pushHud()
-                  } catch {
-                    simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize)
-                    resetMissionUi()
-                    toast('save.incompatible')
-                    pushHud()
-                  }
-                }}>{t('hud.load')}</button>
-                <button onClick={() => { exportSave(simRef.current.snapshot()); toast('hud.exported') }}>{t('hud.export')}</button>
-                <button onClick={() => fileRef.current?.click()}>{t('hud.import')}</button>
-                <button onClick={() => {
-                  if (!window.confirm(t('hud.confirmNew'))) return
-                  simRef.current = new Simulation(Date.now() % 100000, islandSize)
-                  resetMissionUi()
-                  pushHud()
-                }}>{t('hud.newIsland')}</button>
-                <button onClick={() => { simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize); resetMissionUi(); pushHud() }}>{t('hud.reset')}</button>
-                <button onClick={() => setHud((p) => ({ ...p, showHelp: true, showSettings: false }))}>{t('hud.help')}</button>
               </div>
             )}
             {hud.showAudio && (
@@ -1376,6 +1354,78 @@ export function GameApp() {
             <h2>{t('help.title')}</h2>
             <p>{t('help.body')}</p>
             <button onClick={() => setHud((p) => ({ ...p, showHelp: false }))}>{t('hud.close')}</button>
+          </div>
+        </div>
+      )}
+
+      {hud.showSettings && (
+        <div
+          className="modal settings-modal"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setHud((prev) => ({ ...prev, showSettings: false }))
+            }
+          }}
+        >
+          <div className="settings-card glass" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+            <div className="settings-head">
+              <h2 id="settings-title">{t('hud.settings')}</h2>
+              <button
+                className="card-close"
+                title={t('hud.close')}
+                aria-label={t('hud.close')}
+                onClick={() => setHud((prev) => ({ ...prev, showSettings: false }))}
+              >
+                ×
+              </button>
+            </div>
+            <div className="settings-grid">
+              <button onClick={() => { saveLocal(simRef.current.snapshot()); toast('hud.saved') }}>{t('hud.save')}</button>
+              <button onClick={() => {
+                try {
+                  const loaded = loadLocal()
+                  if (!loaded) return toast('hud.noSave')
+                  simRef.current = Simulation.fromState(loaded)
+                  setShowBriefing(false)
+                  toast('hud.loaded')
+                  pushHud()
+                } catch {
+                  simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize)
+                  resetMissionUi()
+                  toast('save.incompatible')
+                  pushHud()
+                }
+              }}>{t('hud.load')}</button>
+              <button onClick={() => { exportSave(simRef.current.snapshot()); toast('hud.exported') }}>{t('hud.export')}</button>
+              <button onClick={() => fileRef.current?.click()}>{t('hud.import')}</button>
+              <button onClick={() => {
+                if (!window.confirm(t('hud.confirmNew'))) return
+                simRef.current = new Simulation(Date.now() % 100000, islandSize)
+                resetMissionUi()
+                pushHud()
+              }}>{t('hud.newIsland')}</button>
+              <button onClick={() => { simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize); resetMissionUi(); pushHud() }}>{t('hud.reset')}</button>
+            </div>
+            <div className="size-row settings-size">
+              <span>{t('hud.islandSize')}</span>
+              {([
+                ['small', GAME_CONFIG.islandSizes.small],
+                ['medium', GAME_CONFIG.islandSizes.medium],
+                ['large', GAME_CONFIG.islandSizes.large],
+              ] as const).map(([key, size]) => (
+                <button
+                  key={key}
+                  className={islandSize === size ? 'on' : ''}
+                  onClick={() => {
+                    setIslandSize(size)
+                    storeIslandSize(size)
+                  }}
+                >
+                  {t(`hud.size.${key}` as MessageKey)}
+                </button>
+              ))}
+            </div>
+            <button className="settings-help" onClick={() => setHud((p) => ({ ...p, showHelp: true, showSettings: false }))}>{t('hud.help')}</button>
           </div>
         </div>
       )}
