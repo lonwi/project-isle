@@ -1,0 +1,206 @@
+{
+  "sprites": {
+    "deposit_coal_iron": {
+      "file": "sprites/deposit_coal_iron.webp",
+      "w": 240,
+      "h": 194,
+      "anchor": [
+        0.5,
+        0.84
+      ]
+    },
+    "deposit_gold": {
+      "file": "sprites/deposit_gold.webp",
+      "w": 240,
+      "h": 197,
+      "anchor": [
+        0.5,
+        0.84
+      ]
+    },
+    "deposit_oil": {
+      "file": "sprites/deposit_oil.webp",
+      "w": 240,
+      "h": 161,
+      "anchor": [
+        0.5,
+        0.65
+      ]
+    },
+    "eco_lodge": {
+      "file": "sprites/eco_lodge.webp",
+      "w": 320,
+      "h": 230,
+      "anchor": [
+        0.5,
+        0.76
+      ]
+    },
+    "hq_compound": {
+      "file": "sprites/hq_compound.webp",
+      "w": 320,
+      "h": 243,
+      "anchor": [
+        0.5,
+        0.76
+      ]
+    },
+    "jetty_canoe": {
+      "file": "sprites/jetty_canoe.webp",
+      "w": 240,
+      "h": 176,
+      "anchor": [
+        0.5,
+        0.78
+      ]
+    },
+    "logging_camp": {
+      "file": "sprites/logging_camp.webp",
+      "w": 320,
+      "h": 197,
+      "anchor": [
+        0.5,
+        0.72
+      ]
+    },
+    "mine_site": {
+      "file": "sprites/mine_site.webp",
+      "w": 320,
+      "h": 236,
+      "anchor": [
+        0.5,
+        0.76
+      ]
+    },
+    "ranger_station": {
+      "file": "sprites/ranger_station.webp",
+      "w": 256,
+      "h": 310,
+      "anchor": [
+        0.5,
+        0.88
+      ]
+    },
+    "rock_limestone": {
+      "file": "sprites/rock_limestone.webp",
+      "w": 240,
+      "h": 218,
+      "anchor": [
+        0.5,
+        0.84
+      ]
+    },
+    "ruin_sanctuary": {
+      "file": "sprites/ruin_sanctuary.webp",
+      "w": 240,
+      "h": 211,
+      "anchor": [
+        0.5,
+        0.82
+      ]
+    },
+    "sawmill": {
+      "file": "sprites/sawmill.webp",
+      "w": 320,
+      "h": 227,
+      "anchor": [
+        0.5,
+        0.74
+      ]
+    },
+    "tree_dipterocarp": {
+      "file": "sprites/tree_dipterocarp.webp",
+      "w": 220,
+      "h": 198,
+      "anchor": [
+        0.5,
+        0.86
+      ]
+    },
+    "tree_flowering": {
+      "file": "sprites/tree_flowering.webp",
+      "w": 220,
+      "h": 187,
+      "anchor": [
+        0.5,
+        0.88
+      ]
+    },
+    "tree_kapok": {
+      "file": "sprites/tree_kapok.webp",
+      "w": 220,
+      "h": 211,
+      "anchor": [
+        0.5,
+        0.9
+      ]
+    },
+    "tree_mangrove": {
+      "file": "sprites/tree_mangrove.webp",
+      "w": 220,
+      "h": 208,
+      "anchor": [
+        0.5,
+        0.88
+      ]
+    },
+    "tree_palms": {
+      "file": "sprites/tree_palms.webp",
+      "w": 220,
+      "h": 196,
+      "anchor": [
+        0.5,
+        0.92
+      ]
+    },
+    "undergrowth_fern": {
+      "file": "sprites/undergrowth_fern.webp",
+      "w": 220,
+      "h": 193,
+      "anchor": [
+        0.5,
+        0.82
+      ]
+    },
+    "village_huts": {
+      "file": "sprites/village_huts.webp",
+      "w": 320,
+      "h": 226,
+      "anchor": [
+        0.5,
+        0.72
+      ]
+    },
+    "warehouse": {
+      "file": "sprites/warehouse.webp",
+      "w": 320,
+      "h": 224,
+      "anchor": [
+        0.5,
+        0.74
+      ]
+    }
+  },
+  "textures": {
+    "tex_dirt": {
+      "file": "textures/tex_dirt.webp",
+      "w": 256,
+      "h": 256
+    },
+    "tex_grass": {
+      "file": "textures/tex_grass.webp",
+      "w": 256,
+      "h": 256
+    },
+    "tex_rock": {
+      "file": "textures/tex_rock.webp",
+      "w": 256,
+      "h": 256
+    },
+    "tex_sand": {
+      "file": "textures/tex_sand.webp",
+      "w": 256,
+      "h": 256
+    }
+  }
+}

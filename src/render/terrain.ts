@@ -1,5 +1,6 @@
 import { hash2, valueNoise } from '../sim-core/rng.ts'
 import type { SimState, Tile } from '../sim-core/index.ts'
+import type { GroundTextures } from './assets.ts'
 import { isoToScreen, screenToIso, TILE_H, TILE_W } from './iso.ts'
 
 export interface TerrainFrame {
@@ -74,16 +75,19 @@ function buildFields(state: SimState): FieldPack {
   return { landMask, landDist, oceanDist, riverDist, coast }
 }
 
-export function bakeTerrain(state: SimState): TerrainFrame {
+export function bakeTerrain(state: SimState, ground: GroundTextures | null = null): TerrainFrame {
   const scale = terrainScale(state.width)
   const bounds = terrainBounds(state.width, state.height, scale)
   const fields = buildFields(state)
-  const canvas = rasterChunk(state, fields, bounds.originX, bounds.originY, bounds.canvasW, bounds.canvasH, scale, 0, 0, state.width, state.height)
+  const canvas = rasterChunk(state, fields, bounds.originX, bounds.originY, bounds.canvasW, bounds.canvasH, scale, 0, 0, state.width, state.height, ground)
   return { canvas, originX: bounds.originX, originY: bounds.originY, coast: fields.coast }
 }
 
-export function bakeTerrainChunks(state: SimState): { chunks: TerrainChunk[]; coast: { x: number; y: number }[]; scale: number } {
-  const full = bakeTerrain(state)
+export function bakeTerrainChunks(
+  state: SimState,
+  ground: GroundTextures | null = null,
+): { chunks: TerrainChunk[]; coast: { x: number; y: number }[]; scale: number } {
+  const full = bakeTerrain(state, ground)
   const scale = terrainScale(state.width)
   const chunks: TerrainChunk[] = []
   const cols = Math.ceil(state.width / TERRAIN_CHUNK)
@@ -134,6 +138,7 @@ function rasterChunk(
   y0: number,
   x1: number,
   y1: number,
+  ground: GroundTextures | null,
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
   canvas.width = canvasW
@@ -148,7 +153,7 @@ function rasterChunk(
       const sx = originX + px / scale
       const warp = (valueNoise(sx * 0.018, sy * 0.024, state.seed) - 0.5) * 8
       const iso = screenToIso(sx + warp, sy + warp * 0.4)
-      const sample = sampleIsland(state, iso.x, iso.y, fields.landMask, fields.landDist, fields.oceanDist, fields.riverDist)
+      const sample = sampleIsland(state, iso.x, iso.y, fields.landMask, fields.landDist, fields.oceanDist, fields.riverDist, ground, sx, sy)
       const i = (py * canvasW + px) * 4
       data[i] = sample.r
       data[i + 1] = sample.g
@@ -157,8 +162,8 @@ function rasterChunk(
     }
   }
   ctx.putImageData(image, 0, 0)
-  paintCanopyMass(ctx, state, originX, originY, scale, x0, y0, x1, y1)
-  paintCoastDetails(ctx, state, originX, originY, scale, x0, y0, x1, y1)
+  if (!ground) paintCanopyMass(ctx, state, originX, originY, scale, x0, y0, x1, y1)
+  paintCoastDetails(ctx, state, originX, originY, scale, x0, y0, x1, y1, Boolean(ground))
   paintVillageYards(ctx, state, originX, originY, scale)
   return canvas
 }
@@ -189,6 +194,9 @@ function sampleIsland(
   landDist: Float32Array,
   oceanDist: Float32Array,
   riverDist: Float32Array,
+  ground: GroundTextures | null,
+  sx: number,
+  sy: number,
 ): { r: number; g: number; b: number } {
   const x0 = Math.floor(fx)
   const y0 = Math.floor(fy)
@@ -203,64 +211,72 @@ function sampleIsland(
 
   if (land < 0.46) {
     const depth = clamp(toLand / 7, 0, 1)
-    let r = lerp(46, 8, depth)
-    let g = lerp(168, 62, depth)
-    let b = lerp(164, 78, depth)
-    if (land > 0.28) {
-      const foam = (land - 0.28) / 0.18
-      r = lerp(r, 236, foam * 0.85)
-      g = lerp(g, 246, foam * 0.85)
-      b = lerp(b, 236, foam * 0.8)
+    let r = lerp(58, 10, depth)
+    let g = lerp(186, 68, depth)
+    let b = lerp(178, 86, depth)
+    if (land > 0.26) {
+      const foam = (land - 0.26) / 0.2
+      r = lerp(r, 244, foam * 0.9)
+      g = lerp(g, 250, foam * 0.9)
+      b = lerp(b, 242, foam * 0.84)
     }
-    const sparkle = n2 > 0.93 ? 8 : 0
+    const sparkle = n2 > 0.93 ? 10 : 0
     return { r: r + sparkle, g: g + sparkle, b: b + sparkle * 0.6 }
   }
 
-  const color = blendTerrain(state, x0, y0, tx, ty)
+  const color = ground ? blendTexturedTerrain(state, ground, x0, y0, tx, ty, sx, sy) : blendTerrain(state, x0, y0, tx, ty)
   let r = color.r
   let g = color.g
   let b = color.b
 
-  if (toRiver < 1.35) {
-    const riverMix = clamp(1.15 - toRiver, 0, 1)
-    r = lerp(r, 42, riverMix)
-    g = lerp(g, 156, riverMix)
-    b = lerp(b, 158, riverMix)
-    if (toRiver > 0.55 && toRiver < 1.15) {
-      r = lerp(r, 92, 0.35)
-      g = lerp(g, 118, 0.25)
-      b = lerp(b, 78, 0.2)
+  if (toRiver < 1.45) {
+    const riverMix = clamp(1.2 - toRiver, 0, 1)
+    r = lerp(r, 36, riverMix)
+    g = lerp(g, 168, riverMix)
+    b = lerp(b, 166, riverMix)
+    if (toRiver > 0.5 && toRiver < 1.2) {
+      r = lerp(r, 214, 0.22)
+      g = lerp(g, 206, 0.16)
+      b = lerp(b, 164, 0.12)
     }
   }
 
-  if (toOcean < 1.6 && land > 0.46) {
-    const beach = clamp(1.5 - toOcean, 0, 1)
-    r = lerp(r, 226, beach * 0.72)
-    g = lerp(g, 206, beach * 0.72)
-    b = lerp(b, 154, beach * 0.55)
+  if (toOcean < 1.7 && land > 0.46) {
+    const beach = clamp(1.55 - toOcean, 0, 1)
+    if (ground) {
+      const sand = sampleGround(ground.sand, sx, sy)
+      r = lerp(r, sand.r, beach * 0.82)
+      g = lerp(g, sand.g, beach * 0.82)
+      b = lerp(b, sand.b, beach * 0.72)
+    } else {
+      r = lerp(r, 226, beach * 0.72)
+      g = lerp(g, 206, beach * 0.72)
+      b = lerp(b, 154, beach * 0.55)
+    }
   }
 
   const elev = sampleElevation(state, fx, fy)
-  const slope = sampleElevation(state, fx + 0.8, fy) - sampleElevation(state, fx - 0.8, fy)
+  const slopeX = sampleElevation(state, fx + 0.8, fy) - sampleElevation(state, fx - 0.8, fy)
+  const slopeY = sampleElevation(state, fx, fy + 0.8) - sampleElevation(state, fx, fy - 0.8)
   const biome = sampleBiome(state, fx, fy)
   if (biome === 'mangrove' || biome === 'swamp') {
-    r = lerp(r, 62, 0.28)
-    g = lerp(g, 108, 0.22)
-    b = lerp(b, 72, 0.18)
+    r = lerp(r, 62, 0.22)
+    g = lerp(g, 108, 0.18)
+    b = lerp(b, 72, 0.14)
   } else if (biome === 'montane') {
-    r = lerp(r, 128, 0.22)
-    g = lerp(g, 124, 0.18)
-    b = lerp(b, 112, 0.16)
+    r = lerp(r, 128, 0.16)
+    g = lerp(g, 124, 0.12)
+    b = lerp(b, 112, 0.1)
   }
-  const light = 1 + elev * 0.05 + slope * 0.04 + (n - 0.5) * 0.04
+  const light = 1 + elev * 0.045 + slopeX * 0.05 - slopeY * 0.035 + (n - 0.5) * 0.035
   r = clamp(r * light + (n2 - 0.5) * 4, 0, 255)
   g = clamp(g * light + (n - 0.5) * 3, 0, 255)
-  b = clamp(b * (light - 0.02), 0, 255)
+  b = clamp(b * (light - 0.025), 0, 255)
 
-  if (toOcean < 0.85 && land > 0.5 && land < 0.62) {
-    r = lerp(r, 245, 0.35)
-    g = lerp(g, 248, 0.35)
-    b = lerp(b, 236, 0.28)
+  if (toOcean < 0.9 && land > 0.5 && land < 0.64) {
+    r = lerp(r, 248, 0.42)
+    g = lerp(g, 250, 0.42)
+    b = lerp(b, 240, 0.34)
   }
   return { r, g, b }
 }
@@ -275,6 +291,63 @@ function blendTerrain(state: SimState, x0: number, y0: number, tx: number, ty: n
     g: lerp(lerp(c00.g, c10.g, tx), lerp(c01.g, c11.g, tx), ty),
     b: lerp(lerp(c00.b, c10.b, tx), lerp(c01.b, c11.b, tx), ty),
   }
+}
+
+function blendTexturedTerrain(
+  state: SimState,
+  ground: GroundTextures,
+  x0: number,
+  y0: number,
+  tx: number,
+  ty: number,
+  sx: number,
+  sy: number,
+): { r: number; g: number; b: number } {
+  const w00 = terrainWeights(tileOrOcean(state, x0, y0))
+  const w10 = terrainWeights(tileOrOcean(state, x0 + 1, y0))
+  const w01 = terrainWeights(tileOrOcean(state, x0, y0 + 1))
+  const w11 = terrainWeights(tileOrOcean(state, x0 + 1, y0 + 1))
+  const grassW = lerp(lerp(w00.grass, w10.grass, tx), lerp(w01.grass, w11.grass, tx), ty)
+  const sandW = lerp(lerp(w00.sand, w10.sand, tx), lerp(w01.sand, w11.sand, tx), ty)
+  const dirtW = lerp(lerp(w00.dirt, w10.dirt, tx), lerp(w01.dirt, w11.dirt, tx), ty)
+  const rockW = lerp(lerp(w00.rock, w10.rock, tx), lerp(w01.rock, w11.rock, tx), ty)
+  const grass = sampleGround(ground.grass, sx, sy)
+  const sand = sampleGround(ground.sand, sx + 37, sy + 19)
+  const dirt = sampleGround(ground.dirt, sx + 11, sy + 53)
+  const rock = sampleGround(ground.rock, sx + 71, sy + 29)
+  const total = Math.max(0.001, grassW + sandW + dirtW + rockW)
+  let r = (grass.r * grassW + sand.r * sandW + dirt.r * dirtW + rock.r * rockW) / total
+  let g = (grass.g * grassW + sand.g * sandW + dirt.g * dirtW + rock.g * rockW) / total
+  let b = (grass.b * grassW + sand.b * sandW + dirt.b * dirtW + rock.b * rockW) / total
+  const kind = tileOrOcean(state, Math.round(x0 + tx), Math.round(y0 + ty)).kind
+  if (kind === 'jungle') {
+    r *= 0.78
+    g *= 0.86
+    b *= 0.74
+  } else if (kind === 'forest') {
+    r *= 0.86
+    g *= 0.92
+    b *= 0.82
+  }
+  return { r, g, b }
+}
+
+function terrainWeights(tile: Tile): { grass: number; sand: number; dirt: number; rock: number } {
+  if (tile.kind === 'sand') return { grass: 0.08, sand: 0.92, dirt: 0, rock: 0 }
+  if (tile.kind === 'clearing') return { grass: 0.12, sand: 0.08, dirt: 0.8, rock: 0 }
+  if (tile.kind === 'rock' || tile.biome === 'montane') return { grass: 0.18, sand: 0, dirt: 0.08, rock: 0.74 }
+  if (tile.kind === 'river') return { grass: 0.2, sand: 0.35, dirt: 0.1, rock: 0.35 }
+  if (tile.kind === 'ocean') return { grass: 0, sand: 1, dirt: 0, rock: 0 }
+  return { grass: 1, sand: 0, dirt: 0, rock: 0 }
+}
+
+function sampleGround(image: ImageData, sx: number, sy: number): { r: number; g: number; b: number } {
+  const u = sx * 0.42
+  const v = sy * 0.42
+  const x = ((Math.floor(u) % image.width) + image.width) % image.width
+  const y = ((Math.floor(v) % image.height) + image.height) % image.height
+  const i = (y * image.width + x) * 4
+  return { r: image.data[i], g: image.data[i + 1], b: image.data[i + 2] }
 }
 
 function terrainColor(tile: Tile): { r: number; g: number; b: number } {
@@ -343,6 +416,7 @@ function paintCoastDetails(
   y0 = 0,
   x1 = state.width,
   y1 = state.height,
+  textured = false,
 ): void {
   for (const tile of state.tiles) {
     if (tile.x < x0 - 1 || tile.y < y0 - 1 || tile.x >= x1 + 1 || tile.y >= y1 + 1) continue
@@ -363,6 +437,7 @@ function paintCoastDetails(
     ctx.fill()
   }
 
+  if (textured) return
   for (const tile of state.tiles) {
     if (tile.kind !== 'rock' && tile.elevation < 3) continue
     const pos = isoToScreen(tile.x, tile.y, tile.elevation)

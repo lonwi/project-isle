@@ -2,8 +2,17 @@ import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js'
 import { GAME_CONFIG } from '../config.ts'
 import { type EligibleTile, type OverlayMode, type SimState, type Tile } from '../sim-core/index.ts'
 import { hash2 } from '../sim-core/rng.ts'
+import { loadAssetPack, spriteAnchor, spritePixelWidth, spriteTexture, type AssetPack } from './assets.ts'
 import { bakeAtlas, type Atlas } from './atlas.ts'
 import { isoToScreen, screenToIso, TILE_W } from './iso.ts'
+import {
+  buildingSpriteId,
+  buildingWorldWidth,
+  depositSpriteId,
+  floraForTile,
+  hiddenSiteSpriteId,
+  type SpriteId,
+} from './spriteMap.ts'
 import { bakeTerrainChunks, kindSignature } from './terrain.ts'
 
 export interface RenderUi {
@@ -27,8 +36,10 @@ export interface CameraView {
 export class GameRenderer {
   readonly app: Application
   private atlas: Atlas | null = null
+  private pack: AssetPack | null = null
   private world = new Container()
   private ground = new Container()
+  private waterFx = new Container()
   private objects = new Container()
   private fx = new Container()
   private highlights = new Container()
@@ -38,10 +49,11 @@ export class GameRenderer {
   private terrainScale = 0.5
   private pointers = new Map<number, { x: number; y: number }>()
   private pinchDist = 0
-  private decorSprites: { sprite: Sprite | Graphics; x: number; y: number }[] = []
+  private decorSprites: { sprite: Sprite | Graphics; x: number; y: number; small?: boolean }[] = []
   private agentSprites = new Map<string, Sprite>()
   private agentRings = new Map<string, Graphics>()
   private foamSprites: Sprite[] = []
+  private rippleSprites: Sprite[] = []
   private clouds: Graphics[] = []
   private lastGroundKey = ''
   private lastHighlightKey = ''
@@ -83,7 +95,12 @@ export class GameRenderer {
       return
     }
     this.atlas = bakeAtlas()
-    this.world.addChild(this.ground, this.overlayLayer, this.highlights, this.objects, this.fx)
+    this.pack = await loadAssetPack()
+    if (this.destroyed) {
+      this.safeDestroyApp()
+      return
+    }
+    this.world.addChild(this.ground, this.waterFx, this.overlayLayer, this.highlights, this.objects, this.fx)
     this.app.stage.addChild(this.world)
     this.bindInput()
     this.ready = true
@@ -129,7 +146,7 @@ export class GameRenderer {
     this.world.scale.set(this.camera.zoom)
     this.world.position.set(this.camera.x, this.camera.y)
     this.syncGround(state)
-    this.syncObjects(state)
+    this.syncObjects(state, ui.overlay)
     this.syncHighlights(ui)
     this.syncOverlay(state, ui.overlay)
     this.cull()
@@ -311,7 +328,7 @@ export class GameRenderer {
     const groundKey = kindSignature(state)
     if (groundKey === this.lastGroundKey && this.chunkSprites.size > 0) return
     this.lastGroundKey = groundKey
-    const baked = bakeTerrainChunks(state)
+    const baked = bakeTerrainChunks(state, this.pack?.ground ?? null)
     this.terrainScale = baked.scale
     const live = new Set<string>()
     for (const chunk of baked.chunks) {
@@ -362,39 +379,68 @@ export class GameRenderer {
     if (!this.atlas) return
     for (const sprite of this.foamSprites) sprite.destroy()
     this.foamSprites = []
-    for (const tile of coast.slice(0, 48)) {
+    for (const sprite of this.rippleSprites) sprite.destroy()
+    this.rippleSprites = []
+    for (const tile of coast.slice(0, 96)) {
       const sprite = new Sprite(this.atlas.extras.highlight)
       sprite.anchor.set(0.5)
-      sprite.tint = 0xf4fff8
-      sprite.alpha = 0.28
+      sprite.tint = 0xf7fffb
+      sprite.alpha = 0.34
       const pos = isoToScreen(tile.x, tile.y, 0)
       sprite.position.set(pos.sx, pos.sy + 8)
-      sprite.scale.set(0.7, 0.35)
-      this.ground.addChild(sprite)
+      sprite.scale.set(0.78, 0.32)
+      this.waterFx.addChild(sprite)
       this.foamSprites.push(sprite)
+    }
+    for (const tile of coast.filter((_, i) => i % 3 === 0).slice(0, 36)) {
+      const sprite = new Sprite(this.atlas.extras.highlight)
+      sprite.anchor.set(0.5)
+      sprite.tint = 0xd8fff6
+      sprite.alpha = 0.18
+      const pos = isoToScreen(tile.x, tile.y, 0)
+      sprite.position.set(pos.sx + 10, pos.sy + 14)
+      sprite.scale.set(0.42, 0.18)
+      this.waterFx.addChild(sprite)
+      this.rippleSprites.push(sprite)
     }
   }
 
-  private syncObjects(state: SimState): void {
+  private syncObjects(state: SimState, overlay: OverlayMode): void {
     if (!this.atlas) return
-    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}`
+    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}:${overlay}:${state.tiles.filter((tile) => tile.surveyed).length}`
     if (key !== this.lastBuildingKey) {
       this.clearLayer(this.objects)
       this.agentSprites.clear()
       this.agentRings.clear()
       this.decorSprites = []
-      this.placeDecor(state)
+      this.placeDecor(state, overlay)
       for (const building of state.buildings) {
         const tile = state.tiles[building.y * state.width + building.x]
+        const pos = isoToScreen(building.x, building.y, tile?.elevation ?? 0)
+        const spriteId = buildingSpriteId(building.kind)
+        const packed = spriteId ? spriteTexture(this.pack, spriteId) : null
+        if (packed && spriteId) {
+          this.placeShadow(pos.sx, pos.sy, buildingWorldWidth(spriteId) * 0.42, 0.28, building.x, building.y)
+          const sprite = new Sprite(packed)
+          const [ax, ay] = spriteAnchor(this.pack, spriteId)
+          sprite.anchor.set(ax, ay)
+          const width = spritePixelWidth(this.pack, spriteId, packed.width)
+          sprite.scale.set(buildingWorldWidth(spriteId) / width)
+          sprite.position.set(pos.sx, pos.sy)
+          sprite.zIndex = pos.sy
+          this.objects.addChild(sprite)
+          this.decorSprites.push({ sprite, x: building.x, y: building.y })
+          if (building.kind === 'village') this.placeJetty(state, building.x, building.y)
+          continue
+        }
         const villageKey =
           building.kind === 'village' && building.villageStyle ? `village_${building.villageStyle}` : building.kind
         const tex = this.atlas.buildings[villageKey] ?? this.atlas.buildings[building.kind]
         if (!tex) continue
         const sprite = new Sprite(tex)
         sprite.anchor.set(0.5, 0.86)
-        const pos = isoToScreen(building.x, building.y, tile?.elevation ?? 0)
         sprite.position.set(pos.sx, pos.sy + 8)
-        sprite.zIndex = building.x + building.y + 0.4
+        sprite.zIndex = pos.sy
         if (building.kind === 'road') sprite.alpha = 0.9
         this.objects.addChild(sprite)
         this.decorSprites.push({ sprite, x: building.x, y: building.y })
@@ -422,14 +468,14 @@ export class GameRenderer {
       const pos = isoToScreen(agent.x, agent.y, tile?.elevation ?? 0)
       const bob = agent.tasks.length > 0 ? Math.sin(this.time * 8 + agent.x) * 1.4 : 0
       sprite.position.set(pos.sx, pos.sy + bob)
-      sprite.zIndex = agent.x + agent.y + 0.7
+      sprite.zIndex = pos.sy + 0.7
       ring.clear()
       if (agent.progressMax > 0) {
         const pct = agent.moving ? 0.35 : agent.progress / Math.max(1, agent.progressMax)
         ring.arc(pos.sx, pos.sy - 28, 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct)
         ring.stroke({ width: 2.4, color: 0xe8d48a })
       }
-      ring.zIndex = agent.x + agent.y + 0.8
+      ring.zIndex = pos.sy + 0.8
     }
     const sortKey = state.agents.map((agent) => `${agent.id}:${agent.x},${agent.y}`).join('|')
     if (sortKey !== this.lastSortKey) {
@@ -438,12 +484,37 @@ export class GameRenderer {
     }
   }
 
-  private placeDecor(state: SimState): void {
+  private placeDecor(state: SimState, overlay: OverlayMode): void {
     if (!this.atlas) return
-    const occupied = new Set(state.buildings.filter((b) => b.kind !== 'road').map((b) => `${b.x},${b.y}`))
+    const occupied = new Set<string>()
+    for (const building of state.buildings) {
+      if (building.kind === 'road') continue
+      const radius = building.kind === 'village' || building.kind === 'hq' ? 2 : 1
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) occupied.add(`${building.x + dx},${building.y + dy}`)
+      }
+    }
+    const dense = state.width >= 96
     for (const tile of state.tiles) {
       if (occupied.has(`${tile.x},${tile.y}`)) continue
       const pos = isoToScreen(tile.x, tile.y, tile.elevation)
+      if (this.pack) {
+        for (const flora of floraForTile(tile, state.seed, dense)) {
+          this.placePackedSprite(flora.id, pos.sx + flora.ox, pos.sy + flora.oy, flora.scale, flora.flip, flora.tint, flora.shadow, tile.x, tile.y, flora.id === 'undergrowth_fern')
+        }
+        if (tile.kind === 'river' && hash2(tile.x, tile.y, state.seed + 55) > 0.9) {
+          this.placePackedSprite('rock_limestone', pos.sx + 8, pos.sy + 4, 0.18, false, 0xf2eee4, 0.22, tile.x, tile.y, true)
+        }
+        const depositId = depositSpriteId(tile.deposit)
+        if (depositId && tile.depositAmount > 0 && (tile.surveyed || overlay === 'deposits')) {
+          this.placePackedSprite(depositId, pos.sx, pos.sy + 2, overlay === 'deposits' ? 0.24 : 0.18, false, 0xffffff, 0.2, tile.x, tile.y, true)
+        }
+        if (tile.discovered && tile.hiddenSite) {
+          const siteId = hiddenSiteSpriteId(tile.hiddenSite)
+          if (siteId) this.placePackedSprite(siteId, pos.sx, pos.sy, siteId === 'ruin_sanctuary' ? 0.38 : 0.28, false, 0xffffff, 0.26, tile.x, tile.y, false)
+        }
+        continue
+      }
       const forested = tile.kind === 'forest' || tile.kind === 'jungle'
       if (forested) {
         const tall = hash2(tile.x, tile.y, state.seed + 3) > (state.width >= 96 ? 0.74 : 0.66)
@@ -457,57 +528,82 @@ export class GameRenderer {
           canopy.scale.set(scale * flip, scale)
           canopy.tint = tile.biome === 'montane' ? 0xd5e0c4 : tile.biome === 'mangrove' ? 0xc8e0c0 : 0xffffff
           canopy.position.set(pos.sx + ox, pos.sy + oy - 4)
-          canopy.zIndex = tile.x + tile.y + 0.2
+          canopy.zIndex = pos.sy
           this.objects.addChild(canopy)
           this.decorSprites.push({ sprite: canopy, x: tile.x, y: tile.y })
         }
-        if (hash2(tile.x, tile.y, state.seed + 40) > 0.72) {
-          const fern = new Sprite(this.atlas.ferns[tile.variant % this.atlas.ferns.length])
-          fern.anchor.set(0.5, 0.9)
-          fern.position.set(pos.sx - 10, pos.sy + 8)
-          fern.zIndex = tile.x + tile.y + 0.18
-          this.objects.addChild(fern)
-          this.decorSprites.push({ sprite: fern, x: tile.x, y: tile.y })
-        }
-      } else if (tile.kind === 'sand' && hash2(tile.x, tile.y, state.seed) > 0.82) {
-        const palm = new Sprite(this.atlas.palms[tile.variant % this.atlas.palms.length])
-        palm.anchor.set(0.5, 0.92)
-        palm.position.set(pos.sx + 6, pos.sy + 4)
-        palm.scale.set(0.85 + tile.variant * 0.08)
-        palm.zIndex = tile.x + tile.y + 0.2
-        this.objects.addChild(palm)
-        this.decorSprites.push({ sprite: palm, x: tile.x, y: tile.y })
       } else if (tile.kind === 'rock') {
         const rock = new Sprite(this.atlas.extras.rock)
         rock.anchor.set(0.5, 0.8)
         rock.position.set(pos.sx, pos.sy)
-        rock.zIndex = tile.x + tile.y + 0.15
+        rock.zIndex = pos.sy
         this.objects.addChild(rock)
         this.decorSprites.push({ sprite: rock, x: tile.x, y: tile.y })
-      } else if (tile.kind === 'grass' && hash2(tile.x, tile.y, state.seed + 7) > 0.84) {
-        const flower = new Sprite(this.atlas.extras.flower)
-        flower.anchor.set(0.5)
-        flower.position.set(pos.sx, pos.sy)
-        flower.zIndex = tile.x + tile.y + 0.12
-        this.objects.addChild(flower)
-        this.decorSprites.push({ sprite: flower, x: tile.x, y: tile.y })
-      } else if (tile.kind === 'clearing' && tile.timberMax > 0) {
-        const logs = new Sprite(this.atlas.extras.logs)
-        logs.anchor.set(0.5, 0.7)
-        logs.position.set(pos.sx, pos.sy + 4)
-        logs.zIndex = tile.x + tile.y + 0.15
-        this.objects.addChild(logs)
-        this.decorSprites.push({ sprite: logs, x: tile.x, y: tile.y })
       }
       if (tile.discovered && tile.hiddenSite) {
         const mark = new Graphics()
         mark.circle(pos.sx, pos.sy - 18, 5)
         mark.fill({ color: tile.hiddenSite === 'sanctuary' ? 0xf0d27a : 0xd48ad8 })
-        mark.zIndex = tile.x + tile.y + 0.5
+        mark.zIndex = pos.sy + 0.5
         this.objects.addChild(mark)
         this.decorSprites.push({ sprite: mark, x: tile.x, y: tile.y })
       }
     }
+  }
+
+  private placePackedSprite(
+    id: SpriteId,
+    sx: number,
+    sy: number,
+    scale: number,
+    flip: boolean,
+    tint: number,
+    shadow: number,
+    x: number,
+    y: number,
+    small: boolean,
+  ): void {
+    const texture = spriteTexture(this.pack, id)
+    if (!texture) return
+    this.placeShadow(sx, sy, Math.max(16, texture.width * scale * 0.28), shadow, x, y)
+    const sprite = new Sprite(texture)
+    const [ax, ay] = spriteAnchor(this.pack, id)
+    sprite.anchor.set(ax, ay)
+    sprite.scale.set(flip ? -scale : scale, scale)
+    sprite.tint = tint
+    sprite.position.set(sx, sy)
+    sprite.zIndex = sy
+    this.objects.addChild(sprite)
+    this.decorSprites.push({ sprite, x, y, small })
+  }
+
+  private placeShadow(sx: number, sy: number, radius: number, alpha: number, x: number, y: number): void {
+    if (!this.atlas) return
+    const shadow = new Sprite(this.atlas.extras.shadow)
+    shadow.anchor.set(0.5)
+    shadow.position.set(sx + 5, sy + 4)
+    shadow.scale.set(radius / 18, Math.max(0.45, radius / 42))
+    shadow.alpha = alpha
+    shadow.tint = 0x243018
+    shadow.zIndex = sy - 1
+    this.objects.addChild(shadow)
+    this.decorSprites.push({ sprite: shadow, x, y, small: true })
+  }
+
+  private placeJetty(state: SimState, x: number, y: number): void {
+    const water = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [-1, 1],
+    ]
+      .map(([dx, dy]) => state.tiles[(y + dy) * state.width + (x + dx)])
+      .find((tile) => tile && (tile.kind === 'ocean' || tile.kind === 'river'))
+    if (!water) return
+    const pos = isoToScreen(water.x, water.y, 0)
+    this.placePackedSprite('jetty_canoe', pos.sx, pos.sy + 4, 86 / 240, water.x < x, 0xffffff, 0.22, water.x, water.y, false)
   }
 
   private ensureClouds(): void {
@@ -595,7 +691,7 @@ export class GameRenderer {
     const hideSmall = this.camera.zoom < 0.55
     for (const item of this.decorSprites) {
       const onScreen = this.tileOnScreen(item.x, item.y, 0)
-      const small = item.sprite instanceof Sprite && item.sprite.texture.width <= 36
+      const small = item.small || (item.sprite instanceof Sprite && item.sprite.texture.width <= 36)
       item.sprite.visible = onScreen && !(hideSmall && small)
     }
     for (const child of this.highlights.children) {
@@ -626,6 +722,10 @@ export class GameRenderer {
       sprite.alpha = pulse
       sprite.y += Math.sin(this.time * 1.2 + sprite.x * 0.02) * 0.02
     }
+    this.rippleSprites.forEach((sprite, i) => {
+      sprite.alpha = 0.1 + Math.sin(this.time * 1.8 + i) * 0.08
+      sprite.x += Math.sin(this.time * 0.7 + i) * 0.04
+    })
     this.clouds.forEach((cloud, i) => {
       const span = Math.max(this.mapW, this.mapH) * TILE_W
       cloud.x = ((this.time * (12 + i * 5) + i * 180) % (span + 200)) - span / 2
