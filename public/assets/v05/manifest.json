@@ -1,0 +1,118 @@
+{
+  "portraits": {
+    "rick-groves": {
+      "file": "portraits/rick-groves.webp",
+      "w": 192,
+      "h": 192
+    },
+    "bob-moon": {
+      "file": "portraits/bob-moon.webp",
+      "w": 192,
+      "h": 192
+    },
+    "billy-tell": {
+      "file": "portraits/billy-tell.webp",
+      "w": 192,
+      "h": 192
+    },
+    "karen-krelin": {
+      "file": "portraits/karen-krelin.webp",
+      "w": 192,
+      "h": 192
+    },
+    "marty-henson": {
+      "file": "portraits/marty-henson.webp",
+      "w": 192,
+      "h": 192
+    },
+    "emma-herby": {
+      "file": "portraits/emma-herby.webp",
+      "w": 192,
+      "h": 192
+    },
+    "dee-jarvis": {
+      "file": "portraits/dee-jarvis.webp",
+      "w": 192,
+      "h": 192
+    },
+    "ian-banwell": {
+      "file": "portraits/ian-banwell.webp",
+      "w": 192,
+      "h": 192
+    }
+  },
+  "minis": {
+    "rick-groves": {
+      "file": "minis/rick-groves.webp",
+      "w": 84,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "bob-moon": {
+      "file": "minis/bob-moon.webp",
+      "w": 105,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "billy-tell": {
+      "file": "minis/billy-tell.webp",
+      "w": 80,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "karen-krelin": {
+      "file": "minis/karen-krelin.webp",
+      "w": 79,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "marty-henson": {
+      "file": "minis/marty-henson.webp",
+      "w": 114,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "emma-herby": {
+      "file": "minis/emma-herby.webp",
+      "w": 78,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "dee-jarvis": {
+      "file": "minis/dee-jarvis.webp",
+      "w": 67,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "ian-banwell": {
+      "file": "minis/ian-banwell.webp",
+      "w": 95,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    }
+  }
+}

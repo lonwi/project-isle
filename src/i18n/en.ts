@@ -58,6 +58,7 @@ export const en: Record<MessageKey, string> = {
   'hud.size.large': 'Large 128×128',
   'hud.minimap': 'Map',
   'hud.hq': 'HQ',
+  'hud.focus': 'Show on map',
   'save.incompatible': 'This save does not match a playable island. Starting a fresh island.',
 
   'briefing.kicker': 'Selva Accord mission',
@@ -126,6 +127,15 @@ export const en: Record<MessageKey, string> = {
   'agent.envoy.blurb': 'Trains the village, builds trust, and negotiates green grants.',
   'agent.idle': 'Waiting at HQ',
   'agent.working': 'In the field',
+  'agent.moving': 'On the way',
+  'agent.bio.rick-groves': 'Reads the canopy and finds what the maps missed.',
+  'agent.bio.bob-moon': 'Raises camps and mills without wasting a plank.',
+  'agent.bio.billy-tell': 'Speaks with the villages and keeps the Accord honest.',
+  'agent.bio.karen-krelin': 'Field botanist who surveys flora and hidden groves.',
+  'agent.bio.marty-henson': 'Builder who prefers a solid foundation over speed.',
+  'agent.bio.emma-herby': 'Ecology envoy who trains villages in forest care.',
+  'agent.bio.dee-jarvis': 'Negotiator who hires well and bargains hard.',
+  'agent.bio.ian-banwell': 'Crew lead who trains workers and finishes the job.',
 
   'task.explore': 'Explore',
   'task.survey': 'Survey land',

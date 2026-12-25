@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import type { AgentRole } from '../sim-core/index.ts'
+import { portraitUrl } from '../render/agentArt.ts'
 
 const TINT: Record<string, string> = {
   'rick-groves': '#1d4a34',
@@ -14,6 +16,11 @@ const TINT: Record<string, string> = {
 }
 
 export function AgentPortrait({ role, catalogId }: { role: AgentRole; catalogId?: string }) {
+  const src = portraitUrl(catalogId)
+  const [failed, setFailed] = useState(false)
+  if (src && !failed) {
+    return <img src={src} alt="" draggable={false} onError={() => setFailed(true)} />
+  }
   const bg = (catalogId && TINT[catalogId]) || (role === 'scout' ? '#1d4a34' : role === 'builder' ? '#5a3a22' : '#1d3c4c')
   const cloth = role === 'scout' ? '#3f7a48' : role === 'builder' ? '#c4783a' : '#3d6f8a'
   return (

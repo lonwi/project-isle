@@ -1,7 +1,18 @@
 import { Application, Container, Graphics, Sprite, Texture } from 'pixi.js'
 import { GAME_CONFIG } from '../config.ts'
-import { type EligibleTile, type OverlayMode, type SimState, type Tile } from '../sim-core/index.ts'
+import { type Agent, type EligibleTile, type OverlayMode, type SimState, type Tile } from '../sim-core/index.ts'
 import { hash2 } from '../sim-core/rng.ts'
+import { agentMood } from './agentArt.ts'
+import {
+  AGENT_WORLD_HEIGHT,
+  PIN_SIZE,
+  bakeRolePin,
+  loadAgentPack,
+  miniAnchor,
+  miniTexture,
+  pinTexture,
+  type AgentPack,
+} from './agentAssets.ts'
 import { loadAssetPack, spriteAnchor, spritePixelWidth, spriteTexture, type AssetPack } from './assets.ts'
 import { bakeAtlas, type Atlas } from './atlas.ts'
 import { isoToScreen, screenToIso, TILE_W } from './iso.ts'
@@ -33,10 +44,24 @@ export interface CameraView {
   height: number
 }
 
+interface AgentVisual {
+  body: Sprite
+  shadow: Sprite
+  ring: Graphics
+  halo: Graphics
+  pin: Sprite
+  rim: Graphics
+  facing: number
+  isoX: number
+  isoY: number
+  painted: boolean
+}
+
 export class GameRenderer {
   readonly app: Application
   private atlas: Atlas | null = null
   private pack: AssetPack | null = null
+  private agentPack: AgentPack | null = null
   private world = new Container()
   private ground = new Container()
   private waterFx = new Container()
@@ -44,14 +69,16 @@ export class GameRenderer {
   private fx = new Container()
   private highlights = new Container()
   private overlayLayer = new Container()
+  private agentFx = new Container()
+  private pathGfx = new Graphics()
   private chunkSprites = new Map<string, Sprite>()
   private chunkTextures = new Map<string, Texture>()
   private terrainScale = 0.5
   private pointers = new Map<number, { x: number; y: number }>()
   private pinchDist = 0
   private decorSprites: { sprite: Sprite | Graphics; x: number; y: number; small?: boolean }[] = []
-  private agentSprites = new Map<string, Sprite>()
-  private agentRings = new Map<string, Graphics>()
+  private agentVisuals = new Map<string, AgentVisual>()
+  private fallbackPins = new Map<string, Texture>()
   private foamSprites: Sprite[] = []
   private rippleSprites: Sprite[] = []
   private clouds: Graphics[] = []
@@ -96,11 +123,13 @@ export class GameRenderer {
     }
     this.atlas = bakeAtlas()
     this.pack = await loadAssetPack()
+    this.agentPack = await loadAgentPack()
     if (this.destroyed) {
       this.safeDestroyApp()
       return
     }
-    this.world.addChild(this.ground, this.waterFx, this.objects, this.highlights, this.overlayLayer, this.fx)
+    this.agentFx.addChild(this.pathGfx)
+    this.world.addChild(this.ground, this.waterFx, this.objects, this.highlights, this.agentFx, this.overlayLayer, this.fx)
     this.app.stage.addChild(this.world)
     this.bindInput()
     this.ready = true
@@ -127,6 +156,7 @@ export class GameRenderer {
   }
 
   resize(): void {
+    if (!this.ready) return
     this.app.resize()
     this.clampCamera()
   }
@@ -147,6 +177,7 @@ export class GameRenderer {
     this.world.position.set(this.camera.x, this.camera.y)
     this.syncGround(state)
     this.syncObjects(state, ui.overlay)
+    this.syncAgents(state, ui, dt)
     this.syncHighlights(ui)
     this.syncOverlay(state, ui.overlay)
     this.cull()
@@ -182,6 +213,16 @@ export class GameRenderer {
     this.camera.ty = viewH / 2 - pos.sy * this.camera.tz
     this.clampCamera()
     this.snapCamera()
+  }
+
+  focusTile(x: number, y: number): void {
+    if (this.camera.tz < 1.05) this.camera.tz = 1.05
+    const pos = isoToScreen(x, y, 0)
+    const viewW = this.app.screen.width
+    const viewH = this.app.screen.height
+    this.camera.tx = viewW / 2 - pos.sx * this.camera.tz
+    this.camera.ty = viewH / 2 - pos.sy * this.camera.tz
+    this.clampCamera()
   }
 
   zoomToOverview(): void {
@@ -407,11 +448,10 @@ export class GameRenderer {
 
   private syncObjects(state: SimState, overlay: OverlayMode): void {
     if (!this.atlas) return
-    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}:${overlay}:${state.tiles.filter((tile) => tile.surveyed).length}`
+    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}:${overlay}:${state.tiles.filter((tile) => tile.surveyed).length}:${state.agents.map((agent) => `${agent.id}:${agent.catalogId}`).join(',')}`
     if (key !== this.lastBuildingKey) {
       this.clearLayer(this.objects)
-      this.agentSprites.clear()
-      this.agentRings.clear()
+      this.agentVisuals.clear()
       this.decorSprites = []
       this.placeDecor(state, overlay)
       for (const building of state.buildings) {
@@ -445,43 +485,217 @@ export class GameRenderer {
         this.objects.addChild(sprite)
         this.decorSprites.push({ sprite, x: building.x, y: building.y })
       }
-      for (const agent of state.agents) {
-        const sprite = new Sprite(this.atlas.agents[agent.role])
-        sprite.anchor.set(0.5, 0.9)
-        this.objects.addChild(sprite)
-        this.agentSprites.set(agent.id, sprite)
-        const ring = new Graphics()
-        this.objects.addChild(ring)
-        this.agentRings.set(agent.id, ring)
-      }
+      for (const agent of state.agents) this.placeAgentVisual(agent)
       this.objects.sortableChildren = true
       this.lastBuildingKey = key
       this.lastSortKey = ''
       this.ensureClouds()
     }
+  }
 
+  private placeAgentVisual(agent: Agent): void {
+    if (!this.atlas) return
+    const painted = miniTexture(this.agentPack, agent.catalogId)
+    const body = new Sprite(painted ?? this.atlas.agents[agent.role])
+    const [ax, ay] = painted ? miniAnchor(this.agentPack, agent.catalogId) : [0.5, 0.9]
+    body.anchor.set(ax, ay)
+    const shadow = new Sprite(this.atlas.extras.shadow)
+    shadow.anchor.set(0.5)
+    shadow.tint = 0x243018
+    shadow.alpha = 0.32
+    const ring = new Graphics()
+    const halo = new Graphics()
+    const pinTex = pinTexture(this.agentPack, agent.catalogId) ?? this.rolePin(agent.role)
+    const pin = new Sprite(pinTex)
+    pin.anchor.set(0.5)
+    const rim = new Graphics()
+    this.objects.addChild(shadow, halo, ring, body, pin, rim)
+    this.agentVisuals.set(agent.id, {
+      body,
+      shadow,
+      ring,
+      halo,
+      pin,
+      rim,
+      facing: 1,
+      isoX: agent.x,
+      isoY: agent.y,
+      painted: Boolean(painted),
+    })
+  }
+
+  private rolePin(role: string): Texture {
+    const cached = this.fallbackPins.get(role)
+    if (cached) return cached
+    const texture = bakeRolePin(role)
+    this.fallbackPins.set(role, texture)
+    return texture
+  }
+
+  private syncAgents(state: SimState, ui: RenderUi, dt: number): void {
+    this.pathGfx.clear()
+    const pinMix = clamp01((0.64 - this.camera.zoom) / 0.16)
+    const follow = Math.min(1, dt * 11)
     for (const agent of state.agents) {
-      const tile = state.tiles[agent.y * state.width + agent.x]
-      const sprite = this.agentSprites.get(agent.id)
-      const ring = this.agentRings.get(agent.id)
-      if (!sprite || !ring) continue
-      const pos = isoToScreen(agent.x, agent.y, tile?.elevation ?? 0)
-      const bob = agent.tasks.length > 0 ? Math.sin(this.time * 8 + agent.x) * 1.4 : 0
-      sprite.position.set(pos.sx, pos.sy + bob)
-      sprite.zIndex = pos.sy + 0.7
-      ring.clear()
-      if (agent.progressMax > 0) {
-        const pct = agent.moving ? 0.35 : agent.progress / Math.max(1, agent.progressMax)
-        ring.arc(pos.sx, pos.sy - 28, 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct)
-        ring.stroke({ width: 2.4, color: 0xe8d48a })
+      const visual = this.agentVisuals.get(agent.id)
+      if (!visual) continue
+      const screenDx = agent.x - visual.isoX - (agent.y - visual.isoY)
+      if (Math.abs(screenDx) > 0.02) visual.facing = screenDx < 0 ? -1 : 1
+      visual.isoX += (agent.x - visual.isoX) * follow
+      visual.isoY += (agent.y - visual.isoY) * follow
+      const elev = this.sampleAgentElevation(state, visual.isoX, visual.isoY)
+      const stand = this.agentStandOffset(state, agent)
+      const raw = isoToScreen(visual.isoX, visual.isoY, elev)
+      const pos = { sx: raw.sx + stand.ox, sy: raw.sy + stand.oy }
+      const moving = agent.moving || Math.hypot(agent.x - visual.isoX, agent.y - visual.isoY) > 0.04
+      const hop = moving
+        ? Math.abs(Math.sin(this.time * 9.5 + agent.x)) * 3.4
+        : Math.sin(this.time * 2.15 + agent.x * 0.7) * 1.15
+      const bodyScale = visual.painted ? AGENT_WORLD_HEIGHT / Math.max(1, visual.body.texture.height) : 1
+      const showMini = pinMix < 0.92
+      visual.body.scale.set(visual.facing * bodyScale, bodyScale * (moving ? 1 : 1 + Math.sin(this.time * 2.15 + agent.x) * 0.012))
+      visual.body.position.set(pos.sx, pos.sy - hop)
+      const selected = ui.selectedAgentId === agent.id
+      visual.body.zIndex = selected ? 36000 + pos.sy : pos.sy + 0.72
+      visual.body.alpha = showMini ? 1 - pinMix : 0
+      visual.body.visible = showMini
+      visual.shadow.position.set(pos.sx + 5, pos.sy + 4)
+      visual.shadow.scale.set(visual.painted ? 0.92 : 0.7, visual.painted ? 0.42 : 0.34)
+      visual.shadow.alpha = showMini ? 0.32 * (1 - pinMix) : 0
+      visual.shadow.zIndex = selected ? 35998 + pos.sy : pos.sy - 0.2
+      visual.shadow.visible = showMini
+
+      visual.halo.clear()
+      visual.ring.clear()
+      visual.rim.clear()
+      const working = !agent.moving && agent.progressMax > 0
+      if (working) {
+        const pulse = 0.28 + Math.sin(this.time * 4.2 + agent.x) * 0.12
+        visual.halo.ellipse(pos.sx, pos.sy + 1, 18, 8)
+        visual.halo.fill({ color: 0x7fd4c4, alpha: pulse * (1 - pinMix * 0.4) })
+        visual.halo.ellipse(pos.sx, pos.sy + 1, 22, 10)
+        visual.halo.stroke({ width: 1.6, color: 0xe8d48a, alpha: 0.55 + pulse })
       }
-      ring.zIndex = pos.sy + 0.8
+      visual.halo.zIndex = selected ? 35999 + pos.sy : pos.sy + 0.55
+      visual.halo.alpha = 1 - pinMix * 0.35
+
+      if (selected) {
+        visual.ring.ellipse(pos.sx, pos.sy + 1, pinMix > 0.5 ? 16 : 20, pinMix > 0.5 ? 8 : 9)
+        visual.ring.stroke({ width: 2.2, color: 0xf0d27a, alpha: 0.95 })
+      }
+      if (agent.progressMax > 0 && pinMix < 0.85) {
+        const pct = agent.moving ? 0.35 : agent.progress / Math.max(1, agent.progressMax)
+        visual.ring.arc(pos.sx, pos.sy - (visual.painted ? 46 : 28), 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct)
+        visual.ring.stroke({ width: 2.4, color: 0xe8d48a })
+      }
+      visual.ring.zIndex = selected ? 36001 + pos.sy : pos.sy + 0.86
+
+      const pinWorld = 34 / Math.max(0.16, this.camera.zoom)
+      const mates = state.agents.filter((item) => Math.round(item.x) === Math.round(agent.x) && Math.round(item.y) === Math.round(agent.y))
+      const slot = Math.max(0, mates.findIndex((item) => item.id === agent.id))
+      const pinSpread = pinMix * (mates.length > 1 ? (slot - (mates.length - 1) / 2) * pinWorld * 0.78 : 0)
+      const pinX = pos.sx + pinSpread
+      const pinY = pos.sy - 12
+      visual.pin.scale.set(pinWorld / PIN_SIZE)
+      visual.pin.position.set(pinX, pinY)
+      visual.pin.alpha = pinMix
+      visual.pin.zIndex = pinMix > 0.04 ? 40000 + pos.sy : pos.sy + 1.1
+      visual.pin.visible = pinMix > 0.04
+      if (pinMix > 0.04) {
+        const mood = agentMood(agent)
+        const rim = mood === 'moving' ? 0x3ec6c0 : mood === 'working' ? 0xe0b15a : 0x8fbf62
+        visual.rim.circle(pinX, pinY, pinWorld * 0.54)
+        visual.rim.fill({ color: 0x102018, alpha: 0.42 * pinMix })
+        visual.rim.circle(pinX, pinY, pinWorld * 0.52)
+        visual.rim.stroke({ width: Math.max(2.2, 3.1 / this.camera.zoom), color: rim, alpha: pinMix })
+        if (ui.selectedAgentId === agent.id) {
+          visual.rim.circle(pinX, pinY, pinWorld * 0.64)
+          visual.rim.stroke({ width: Math.max(2.2, 3.2 / this.camera.zoom), color: 0xf0d27a, alpha: pinMix })
+        }
+      }
+      visual.rim.zIndex = pinMix > 0.04 ? 40001 + pos.sy : pos.sy + 1.2
+      visual.rim.alpha = pinMix
+      visual.rim.visible = pinMix > 0.04
+
+      if (agent.moving || (ui.selectedAgentId === agent.id && agent.tasks.length > 0 && agent.path.length > 0)) {
+        this.drawTravelPath(state, agent, pos.sx, pos.sy, ui.selectedAgentId === agent.id)
+      }
     }
-    const sortKey = state.agents.map((agent) => `${agent.id}:${agent.x},${agent.y}`).join('|')
+    const sortKey = `${state.agents.map((agent) => `${agent.id}:${agent.x},${agent.y}`).join('|')}:${this.camera.zoom.toFixed(2)}:${Math.floor(this.time * 8)}`
     if (sortKey !== this.lastSortKey) {
       this.objects.sortChildren()
       this.lastSortKey = sortKey
     }
+  }
+
+  private drawTravelPath(state: SimState, agent: Agent, sx: number, sy: number, selected: boolean): void {
+    const points = [{ x: sx, y: sy }]
+    for (const step of agent.path) {
+      const tile = state.tiles[step.y * state.width + step.x]
+      const pos = isoToScreen(step.x, step.y, tile?.elevation ?? 0)
+      points.push({ x: pos.sx, y: pos.sy })
+    }
+    const dest = agent.tasks[0]
+    if (dest && (agent.path.length === 0 || agent.path[agent.path.length - 1]?.x !== dest.x || agent.path[agent.path.length - 1]?.y !== dest.y)) {
+      const tile = state.tiles[dest.y * state.width + dest.x]
+      const pos = isoToScreen(dest.x, dest.y, tile?.elevation ?? 0)
+      points.push({ x: pos.sx, y: pos.sy })
+    }
+    const alpha = selected ? 0.96 : 0.7
+    const zoom = Math.max(0.16, this.camera.zoom)
+    const mark = 1 / zoom
+    const radius = (selected ? 3.3 : 2.5) * mark
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i]
+      const b = points[i + 1]
+      const dist = Math.hypot(b.x - a.x, b.y - a.y)
+      const steps = Math.max(1, Math.round(dist / (11 * mark)))
+      for (let s = 0; s <= steps; s++) {
+        if (s % 2 === 1) continue
+        const t = s / steps
+        const x = a.x + (b.x - a.x) * t
+        const y = a.y + (b.y - a.y) * t
+        this.pathGfx.circle(x, y, radius + 1.3 * mark)
+        this.pathGfx.fill({ color: 0x102018, alpha: alpha * 0.55 })
+        this.pathGfx.circle(x, y, radius)
+        this.pathGfx.fill({ color: s % 4 === 0 ? 0xf0d27a : 0x7fe0d2, alpha })
+      }
+    }
+    const end = points[points.length - 1]
+    if (!end) return
+    const pulse = (11 + Math.sin(this.time * 5.2) * 3.2) * mark
+    this.pathGfx.ellipse(end.x, end.y, pulse + 7 * mark, (pulse + 7 * mark) * 0.48)
+    this.pathGfx.stroke({ width: 3.2 * mark, color: 0x102018, alpha: 0.45 })
+    this.pathGfx.ellipse(end.x, end.y, pulse + 5 * mark, (pulse + 5 * mark) * 0.48)
+    this.pathGfx.stroke({ width: 2.6 * mark, color: 0xf0d27a, alpha: 0.95 })
+    this.pathGfx.ellipse(end.x, end.y, pulse, pulse * 0.48)
+    this.pathGfx.stroke({ width: 2.1 * mark, color: 0x7fe0d2, alpha: 0.92 })
+  }
+
+  private agentStandOffset(state: SimState, agent: Agent): { ox: number; oy: number } {
+    const mates = state.agents.filter((item) => item.x === agent.x && item.y === agent.y)
+    const slot = Math.max(0, mates.findIndex((item) => item.id === agent.id))
+    const spread = mates.length > 1 ? (slot - (mates.length - 1) / 2) * 20 : 0
+    const building = state.buildings.find((item) => item.x === agent.x && item.y === agent.y && item.kind !== 'road')
+    const front = building?.kind === 'hq' || building?.kind === 'village' ? 12 : building ? 10 : 2
+    return { ox: spread, oy: front }
+  }
+
+  private sampleAgentElevation(state: SimState, x: number, y: number): number {
+    const x0 = Math.floor(x)
+    const y0 = Math.floor(y)
+    const tx = x - x0
+    const ty = y - y0
+    const e = (ix: number, iy: number) => {
+      if (ix < 0 || iy < 0 || ix >= state.width || iy >= state.height) return 0
+      return state.tiles[iy * state.width + ix]?.elevation ?? 0
+    }
+    return (
+      e(x0, y0) * (1 - tx) * (1 - ty) +
+      e(x0 + 1, y0) * tx * (1 - ty) +
+      e(x0, y0 + 1) * (1 - tx) * ty +
+      e(x0 + 1, y0 + 1) * tx * ty
+    )
   }
 
   private placeDecor(state: SimState, overlay: OverlayMode): void {
@@ -689,10 +903,15 @@ export class GameRenderer {
 
   private cull(): void {
     const hideSmall = this.camera.zoom < 0.55
+    const occupied = new Set<string>()
+    for (const visual of this.agentVisuals.values()) {
+      occupied.add(`${Math.round(visual.isoX)},${Math.round(visual.isoY)}`)
+    }
     for (const item of this.decorSprites) {
       const onScreen = this.tileOnScreen(item.x, item.y, 0)
       const small = item.small || (item.sprite instanceof Sprite && item.sprite.texture.width <= 36)
-      item.sprite.visible = onScreen && !(hideSmall && small)
+      const covered = occupied.has(`${item.x},${item.y}`) && !small
+      item.sprite.visible = onScreen && !covered && !(hideSmall && small)
     }
     for (const child of this.highlights.children) {
       child.visible = this.worldOnScreen(child.x, child.y)
@@ -763,4 +982,8 @@ function heightColor(tile: Tile): number {
   const g = Math.round(90 + v * 80)
   const b = Math.round(70 + (1 - v) * 40)
   return (r << 16) + (g << 8) + b
+}
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value))
 }

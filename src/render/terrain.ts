@@ -209,7 +209,8 @@ function sampleIsland(
   const n = valueNoise(fx * 1.7, fy * 1.7, state.seed + 3)
   const n2 = valueNoise(fx * 4.2, fy * 4.2, state.seed + 11)
 
-  if (land < 0.46) {
+  const mouthOpen = toRiver < 1.55 && toOcean < 2.4
+  if (land < 0.46 || (mouthOpen && land < 0.64)) {
     const depth = clamp(toLand / 7, 0, 1)
     let r = lerp(58, 10, depth)
     let g = lerp(186, 68, depth)
@@ -220,6 +221,18 @@ function sampleIsland(
       g = lerp(g, 250, foam * 0.9)
       b = lerp(b, 242, foam * 0.84)
     }
+    if (toRiver < 3.2) {
+      const mouth = smoother(1 - toRiver / 3.2)
+      r = lerp(r, 48, mouth * 0.58)
+      g = lerp(g, 176, mouth * 0.56)
+      b = lerp(b, 168, mouth * 0.52)
+      if (land > 0.18 && land < 0.5) {
+        const bank = mouth * clamp((land - 0.18) / 0.32, 0, 1)
+        r = lerp(r, 198, bank * 0.22)
+        g = lerp(g, 188, bank * 0.16)
+        b = lerp(b, 148, bank * 0.12)
+      }
+    }
     const sparkle = n2 > 0.93 ? 10 : 0
     return { r: r + sparkle, g: g + sparkle, b: b + sparkle * 0.6 }
   }
@@ -229,16 +242,28 @@ function sampleIsland(
   let g = color.g
   let b = color.b
 
-  if (toRiver < 1.45) {
-    const riverMix = clamp(1.2 - toRiver, 0, 1)
+  const riverReach = toOcean < 2.8 ? 2.25 : 1.45
+  if (toRiver < riverReach) {
+    const riverMix = clamp((riverReach - 0.25) - toRiver, 0, 1)
     r = lerp(r, 36, riverMix)
     g = lerp(g, 168, riverMix)
     b = lerp(b, 166, riverMix)
-    if (toRiver > 0.5 && toRiver < 1.2) {
-      r = lerp(r, 214, 0.22)
-      g = lerp(g, 206, 0.16)
-      b = lerp(b, 164, 0.12)
+    if (toRiver > 0.55 && toRiver < riverReach - 0.2) {
+      const bank = toOcean < 2.4 ? 0.14 : 0.22
+      r = lerp(r, 214, bank)
+      g = lerp(g, 206, bank * 0.72)
+      b = lerp(b, 164, bank * 0.55)
     }
+  }
+
+  if (toRiver < 2.5 && toOcean < 3.0) {
+    const mouth = smoother(clamp((2.5 - toRiver) / 2.5, 0, 1)) * smoother(clamp((3.0 - toOcean) / 3.0, 0, 1))
+    r = lerp(r, 54, mouth * 0.5)
+    g = lerp(g, 174, mouth * 0.52)
+    b = lerp(b, 166, mouth * 0.48)
+    r = lerp(r, 206, mouth * 0.12)
+    g = lerp(g, 192, mouth * 0.1)
+    b = lerp(b, 148, mouth * 0.08)
   }
 
   if (toOcean < 1.7 && land > 0.46) {

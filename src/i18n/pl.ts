@@ -56,6 +56,7 @@ export const pl = {
   'hud.size.large': 'Duża 128×128',
   'hud.minimap': 'Mapa',
   'hud.hq': 'Kwatera',
+  'hud.focus': 'Pokaż na mapie',
   'save.incompatible': 'Ten zapis nie pasuje do obecnej wyspy. Zaczynamy nową wyspę.',
 
   'briefing.kicker': 'Misja Selva Accord',
@@ -124,6 +125,15 @@ export const pl = {
   'agent.envoy.blurb': 'Szkoli wieś, buduje zaufanie i negocjuje zielone granty.',
   'agent.idle': 'Czeka w kwaterze',
   'agent.working': 'W terenie',
+  'agent.moving': 'W drodze',
+  'agent.bio.rick-groves': 'Czyta koronę lasu i znajduje to, czego mapy nie pokazały.',
+  'agent.bio.bob-moon': 'Stawia obozy i tartaki, nie marnując ani jednej deski.',
+  'agent.bio.billy-tell': 'Rozmawia z wioskami i pilnuje, by Accord był uczciwy.',
+  'agent.bio.karen-krelin': 'Botaniczka terenowa: bada florę i ukryte zagajniki.',
+  'agent.bio.marty-henson': 'Budowniczy, który woli solidny fundament niż pośpiech.',
+  'agent.bio.emma-herby': 'Wysłanniczka-ekolożka: szkoli wieś w opiece nad lasem.',
+  'agent.bio.dee-jarvis': 'Negocjatorka, która dobrze zatrudnia i twardo się targuje.',
+  'agent.bio.ian-banwell': 'Brygadzista: szkoli ludzi i doprowadza robotę do końca.',
 
   'task.explore': 'Zbadaj',
   'task.survey': 'Zbadaj teren',

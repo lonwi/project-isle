@@ -4,6 +4,7 @@ import { AudioEngine, type AudioSettings } from '../audio/AudioEngine.ts'
 import { readStoredLocale, storeLocale, translate, type MessageKey } from '../i18n/index.ts'
 import { exportSave, importSave, loadLocal, saveLocal } from '../persist/storage.ts'
 import { GameRenderer, type CameraView } from '../render/GameRenderer.ts'
+import { agentBioKey, agentMood } from '../render/agentArt.ts'
 import { Minimap } from './Minimap.tsx'
 import { AgentPortrait } from './AgentPortrait.tsx'
 import {
@@ -460,6 +461,28 @@ export function GameApp() {
     pushHud()
   }
 
+  const focusAgent = (id: string) => {
+    const agent = simRef.current.getState().agents.find((item) => item.id === id)
+    if (!agent) return
+    selectAgent(id)
+    rendererRef.current?.focusTile(agent.x, agent.y)
+  }
+
+  const agentStatusText = (agent: { moving: boolean; tasks: { kind: TaskKind }[] }) => {
+    const mood = agentMood(agent)
+    if (mood === 'moving') return t('agent.moving')
+    if (mood === 'working') {
+      const task = agent.tasks[0]
+      return task ? t(`task.${task.kind}` as MessageKey) : t('agent.working')
+    }
+    return t('agent.idle')
+  }
+
+  const agentBio = (catalogId: string, role: string) => {
+    const key = agentBioKey(catalogId)
+    return key ? t(key) : t(`agent.${role}.blurb` as MessageKey)
+  }
+
   const mission = GAME_CONFIG.mission
   const winVisible = hud.sim.missionWon && !hud.sim.freeForm
 
@@ -593,22 +616,28 @@ export function GameApp() {
         </div>
         <div className="agent-row">
           {hud.sim.agents.map((agent) => {
-            const busy = agent.tasks.length > 0
+            const mood = agentMood(agent)
+            const selected = hud.selectedAgentId === agent.id
             return (
               <button
                 key={agent.id}
-                className={`agent-chip ${agent.role} ${hud.selectedAgentId === agent.id ? 'on' : ''}`}
-                title={`${t(`agent.${agent.role}` as MessageKey)} — ${t(`agent.${agent.role}.skills` as MessageKey)}`}
-                onClick={() => selectAgent(agent.id)}
+                className={`agent-chip ${agent.role} ${selected ? 'on' : ''}`}
+                title={`${agent.name} — ${agentStatusText(agent)}`}
+                onClick={() => {
+                  if (selected) focusAgent(agent.id)
+                  else selectAgent(agent.id)
+                }}
+                onDoubleClick={() => focusAgent(agent.id)}
               >
                 <span className="portrait">
                   <AgentPortrait role={agent.role} catalogId={agent.catalogId} />
+                  <i className={`status-pip ${mood}`} />
                 </span>
                 <span className="agent-copy">
                   <strong>{agent.name}</strong>
                   <small>
-                    <i className={busy ? 'busy' : 'idle'} />
-                    {busy ? t('agent.working') : t('agent.idle')}
+                    <i className={mood} />
+                    {agentStatusText(agent)}
                   </small>
                 </span>
               </button>
@@ -699,17 +728,34 @@ export function GameApp() {
 
       {selectedAgent && (
         <aside className="agent-card glass">
-          <h3>{t('panel.agent')}: {selectedAgent.name}</h3>
-          <p>{Object.keys(selectedAgent.skills).map((skill) => t(`skill.${skill}` as MessageKey)).join(' · ')}</p>
-          <p className="muted">{t(`agent.${selectedAgent.role}.blurb` as MessageKey)}</p>
-          <p>{selectedAgent.tasks.length > 0 ? t('agent.working') : t('agent.idle')}</p>
+          <div className="agent-card-head">
+            <span className="portrait inspector-portrait">
+              <AgentPortrait role={selectedAgent.role} catalogId={selectedAgent.catalogId} />
+              <i className={`status-pip ${agentMood(selectedAgent)}`} />
+            </span>
+            <div>
+              <h3>{selectedAgent.name}</h3>
+              <p>{t(`agent.${selectedAgent.role}` as MessageKey)}</p>
+              <p>{agentStatusText(selectedAgent)}</p>
+              <p>{t('hud.eta')}: {simRef.current.etaTicks(selectedAgent.id)} {t('hud.ticks')}</p>
+            </div>
+          </div>
+          <p className="muted">{agentBio(selectedAgent.catalogId, selectedAgent.role)}</p>
+          {Object.entries(selectedAgent.skills).map(([skill, value]) => (
+            <div className="skill-bar" key={skill}>
+              <span>{t(`skill.${skill}` as MessageKey)}</span>
+              <div className="bar"><span style={{ width: `${value}%` }} /></div>
+            </div>
+          ))}
           <p>{t('hud.upkeep')}: {selectedAgent.upkeep} $</p>
           <p>{t('hud.queue')}: {selectedAgent.tasks.map((task) => t(`task.${task.kind}` as MessageKey)).join(' → ') || '—'}</p>
-          <p>{t('hud.eta')}: {simRef.current.etaTicks(selectedAgent.id)} {t('hud.ticks')}</p>
           {selectedAgent.progressMax > 0 && (
             <div className="bar"><span style={{ width: `${Math.round((selectedAgent.progress / selectedAgent.progressMax) * 100)}%` }} /></div>
           )}
-          <button onClick={() => { simRef.current.cancelTasks(selectedAgent.id); pushHud() }}>{t('hud.cancel')}</button>
+          <div className="agent-card-actions">
+            <button onClick={() => focusAgent(selectedAgent.id)}>{t('hud.focus')}</button>
+            <button onClick={() => { simRef.current.cancelTasks(selectedAgent.id); pushHud() }}>{t('hud.cancel')}</button>
+          </div>
         </aside>
       )}
 
@@ -1015,16 +1061,20 @@ export function GameApp() {
           <p>{t('hq.staff', { n: hud.sim.agents.length })}</p>
           {hud.sim.agents.map((agent) => (
             <div className="hq-row" key={agent.id}>
-              <span className="portrait"><AgentPortrait role={agent.role} catalogId={agent.catalogId} /></span>
+              <span className="portrait hq-portrait">
+                <AgentPortrait role={agent.role} catalogId={agent.catalogId} />
+                <i className={`status-pip ${agentMood(agent)}`} />
+              </span>
               <div>
                 <strong>{agent.name}</strong>
-                <span className="hq-status">{agent.tasks.length > 0 ? t('agent.working') : t('agent.idle')}</span>
-                {Object.entries(agent.skills).map(([skill, value]) => (
-                  <div className="skill-bar" key={skill}>
-                    <span>{t(`skill.${skill}` as MessageKey)}</span>
-                    <div className="bar"><span style={{ width: `${value}%` }} /></div>
-                  </div>
-                ))}
+                <span className="hq-badges">
+                  <span className="hq-badge">{t(`agent.${agent.role}` as MessageKey)}</span>
+                  {Object.keys(agent.skills).map((skill) => (
+                    <span className="hq-badge skill" key={skill}>{t(`skill.${skill}` as MessageKey)}</span>
+                  ))}
+                </span>
+                <span className="hq-status">{agentStatusText(agent)}</span>
+                <small className="hq-bio">{agentBio(agent.catalogId, agent.role)}</small>
                 <small>{t('hq.wage', { n: agent.upkeep })}</small>
               </div>
               <div className="hq-actions">
@@ -1036,10 +1086,16 @@ export function GameApp() {
           <h3>{t('hq.candidates')}</h3>
           {hud.sim.roster.filter((entry) => !entry.hired).map((entry) => (
             <div className="hq-row" key={entry.catalogId}>
-              <span className="portrait"><AgentPortrait role={entry.role} catalogId={entry.catalogId} /></span>
+              <span className="portrait hq-portrait"><AgentPortrait role={entry.role} catalogId={entry.catalogId} /></span>
               <div>
                 <strong>{entry.name}</strong>
-                <span className="hq-status">{Object.keys(entry.skills).map((skill) => t(`skill.${skill}` as MessageKey)).join(' · ')}</span>
+                <span className="hq-badges">
+                  <span className="hq-badge">{t(`agent.${entry.role}` as MessageKey)}</span>
+                  {Object.keys(entry.skills).map((skill) => (
+                    <span className="hq-badge skill" key={skill}>{t(`skill.${skill}` as MessageKey)}</span>
+                  ))}
+                </span>
+                <small className="hq-bio">{agentBio(entry.catalogId, entry.role)}</small>
               </div>
               <button onClick={() => { const result = simRef.current.hireAgent(entry.catalogId); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('build'); pushHud() }}>{t('hq.hire')}</button>
             </div>
