@@ -82,6 +82,10 @@ export class GameRenderer {
   private fx = new Container()
   private highlights = new Container()
   private overlayLayer = new Container()
+  private fogLayer = new Container()
+  private fogSprite = new Sprite()
+  private fogTexture: Texture | null = null
+  private lastFogKey = ''
   private sites = new Container()
   private agentFx = new Container()
   private pathGfx = new Graphics()
@@ -170,7 +174,9 @@ export class GameRenderer {
     this.ghostLabel.visible = false
     this.sites.addChild(this.ghostFoot, this.ghost, this.ghostStroke, this.ghostLabel, this.siteGfx)
     this.waterFx.addChild(this.waterAnim)
-    this.world.addChild(this.ground, this.waterFx, this.objects, this.highlights, this.sites, this.agentFx, this.overlayLayer, this.fx)
+    this.fogSprite.anchor.set(0)
+    this.fogLayer.addChild(this.fogSprite)
+    this.world.addChild(this.ground, this.waterFx, this.objects, this.fogLayer, this.highlights, this.sites, this.agentFx, this.overlayLayer, this.fx)
     this.app.stage.addChild(this.world)
     this.bindInput()
     this.ready = true
@@ -222,6 +228,7 @@ export class GameRenderer {
     this.world.position.set(this.camera.x, this.camera.y)
     this.syncGround(state)
     this.syncObjects(state, ui.overlay)
+    this.syncFog(state)
     this.syncAgents(state, ui, dt)
     this.syncHighlights(ui)
     this.syncSites(state, ui)
@@ -622,7 +629,7 @@ export class GameRenderer {
 
   private syncObjects(state: SimState, overlay: OverlayMode): void {
     if (!this.atlas) return
-    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}:${overlay}:${state.tiles.filter((tile) => tile.surveyed).length}:${state.tiles.filter((tile) => tile.feature).map((tile) => `${tile.feature}${Math.round(tile.featureHealth)}`).join(',')}:${state.agents.map((agent) => `${agent.id}:${agent.catalogId}`).join(',')}`
+    const key = `${state.seed}:${kindSignature(state)}:${state.discoveries.join(',')}:${state.buildings.map((b) => `${b.id}${b.mode}`).join(',')}:${overlay}:${state.tiles.filter((tile) => tile.surveyed).length}:${state.tiles.filter((tile) => tile.explored).length}:${state.tiles.filter((tile) => tile.feature).map((tile) => `${tile.feature}${tile.discovered ? 1 : 0}${Math.round(tile.featureHealth)}`).join(',')}:${state.agents.map((agent) => `${agent.id}:${agent.catalogId}`).join(',')}`
     if (key !== this.lastBuildingKey) {
       this.clearLayer(this.objects)
       this.agentVisuals.clear()
@@ -922,11 +929,11 @@ export class GameRenderer {
       if (blocked && !tile.feature) continue
       const pos = isoToScreen(tile.x, tile.y, tile.elevation)
       if (blocked && tile.feature) {
-        this.placeLandmark(tile, pos.sx, pos.sy)
+        if (tile.explored && tile.discovered) this.placeLandmark(tile, pos.sx, pos.sy)
         continue
       }
       if (this.pack) {
-        const openLandmark = tile.feature === 'waterfall' || tile.feature === 'bat_cave'
+        const openLandmark = Boolean(tile.feature && tile.explored && tile.discovered)
         for (const flora of floraForTile(tile, state.seed, dense)) {
           if (openLandmark && flora.id !== 'undergrowth_fern') continue
           this.placePackedSprite(flora.id, pos.sx + flora.ox, pos.sy + flora.oy, flora.scale, flora.flip, flora.tint, flora.shadow, tile.x, tile.y, flora.id === 'undergrowth_fern')
@@ -945,11 +952,11 @@ export class GameRenderer {
         if ((tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) || (tile.discovered && tile.hiddenSite)) {
           this.placeDiscoveryPin(tile, pos.sx, pos.sy)
         }
-        if (tile.feature) this.placeLandmark(tile, pos.sx, pos.sy)
+        if (tile.feature && tile.explored && tile.discovered) this.placeLandmark(tile, pos.sx, pos.sy)
         continue
       }
       const forested = tile.kind === 'forest' || tile.kind === 'jungle'
-      if (forested && tile.feature !== 'bat_cave' && tile.feature !== 'waterfall') {
+      if (forested && !(tile.feature && tile.discovered)) {
         const tall = hash2(tile.x, tile.y, state.seed + 3) > (state.width >= 96 ? 0.74 : 0.66)
         if (tall) {
           const ox = (hash2(tile.x, tile.y, state.seed + 9) - 0.5) * 18
@@ -976,7 +983,7 @@ export class GameRenderer {
       if ((tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) || (tile.discovered && tile.hiddenSite)) {
         this.placeDiscoveryPin(tile, pos.sx, pos.sy)
       }
-      if (tile.feature) this.placeLandmark(tile, pos.sx, pos.sy)
+      if (tile.feature && tile.explored && tile.discovered) this.placeLandmark(tile, pos.sx, pos.sy)
     }
   }
 
@@ -1320,6 +1327,114 @@ export class GameRenderer {
     return label
   }
 
+  private syncFog(state: SimState): void {
+    const explored = state.tiles.reduce((count, tile) => count + (tile.explored ? 1 : 0), 0)
+    const key = `${state.seed}:${explored}`
+    if (key === this.lastFogKey && this.fogTexture) {
+      this.fogSprite.alpha = 0.94 + Math.sin(this.atmosphereTime * 0.55) * 0.04
+      return
+    }
+    this.lastFogKey = key
+    this.bakeFog(state)
+  }
+
+  private bakeFog(state: SimState): void {
+    const pad = 78
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const tile of state.tiles) {
+      const pos = isoToScreen(tile.x, tile.y, tile.elevation)
+      minX = Math.min(minX, pos.sx - pad)
+      minY = Math.min(minY, pos.sy - pad)
+      maxX = Math.max(maxX, pos.sx + pad)
+      maxY = Math.max(maxY, pos.sy + pad)
+    }
+    const worldW = Math.max(1, maxX - minX)
+    const worldH = Math.max(1, maxY - minY)
+    const scale = Math.min(0.42, 2048 / worldW, 2048 / worldH)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(2, Math.ceil(worldW * scale))
+    canvas.height = Math.max(2, Math.ceil(worldH * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const exploredKeys = new Set(state.tiles.filter((tile) => tile.explored).map((tile) => `${tile.x},${tile.y}`))
+    const nearExplored = (x: number, y: number) => {
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (exploredKeys.has(`${x + dx},${y + dy}`)) return true
+        }
+      }
+      return false
+    }
+
+    for (const tile of state.tiles) {
+      if (tile.explored) continue
+      const pos = isoToScreen(tile.x, tile.y, tile.elevation)
+      const n = hash2(tile.x, tile.y, state.seed + 77)
+      const edge = nearExplored(tile.x, tile.y)
+      const jitter = hash2(tile.y, tile.x, state.seed + 91)
+      const cx = (pos.sx - minX + (n - 0.5) * 22) * scale
+      const cy = (pos.sy - minY - 6 + (jitter - 0.5) * 14) * scale
+      const radius = (edge ? 38 : 68) * scale * (0.96 + n * 0.16)
+      const alpha = edge ? 0.28 + n * 0.08 : 0.46 + n * 0.08
+      const rgb = tile.kind === 'ocean' || tile.kind === 'river' ? '206,224,232' : '222,234,220'
+      const mist = ctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, radius)
+      mist.addColorStop(0, `rgba(${rgb},${alpha})`)
+      mist.addColorStop(0.62, `rgba(${rgb},${alpha * 0.62})`)
+      mist.addColorStop(1, `rgba(${rgb},0)`)
+      ctx.fillStyle = mist
+      ctx.beginPath()
+      ctx.ellipse(cx, cy, radius, radius * 0.78, (n - 0.5) * 0.4, 0, Math.PI * 2)
+      ctx.fill()
+      if (n > 0.4) {
+        const puff = ctx.createRadialGradient(cx + 8 * scale, cy - 7 * scale, 2, cx + 8 * scale, cy - 7 * scale, radius * 0.62)
+        puff.addColorStop(0, `rgba(247,250,246,${0.16 + n * 0.1})`)
+        puff.addColorStop(1, 'rgba(247,250,246,0)')
+        ctx.fillStyle = puff
+        ctx.beginPath()
+        ctx.ellipse(cx + 8 * scale, cy - 7 * scale, radius * 0.62, radius * 0.4, 0, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+
+    ctx.globalCompositeOperation = 'destination-out'
+    for (const tile of state.tiles) {
+      if (!tile.explored) continue
+      const pos = isoToScreen(tile.x, tile.y, tile.elevation)
+      const cx = (pos.sx - minX) * scale
+      const cy = (pos.sy - minY) * scale
+      const radius = 34 * scale
+      const hole = ctx.createRadialGradient(cx, cy, radius * 0.42, cx, cy, radius)
+      hole.addColorStop(0, 'rgba(0,0,0,0.96)')
+      hole.addColorStop(0.72, 'rgba(0,0,0,0.62)')
+      hole.addColorStop(1, 'rgba(0,0,0,0)')
+      ctx.fillStyle = hole
+      ctx.beginPath()
+      ctx.ellipse(cx, cy, radius * 1.2, radius * 0.78, 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.globalCompositeOperation = 'source-over'
+
+    const soft = document.createElement('canvas')
+    soft.width = canvas.width
+    soft.height = canvas.height
+    const softCtx = soft.getContext('2d')
+    if (softCtx) {
+      softCtx.filter = 'blur(11px)'
+      softCtx.drawImage(canvas, 0, 0)
+    }
+
+    this.fogTexture?.destroy(true)
+    this.fogTexture = Texture.from(softCtx ? soft : canvas)
+    this.fogSprite.texture = this.fogTexture
+    this.fogSprite.position.set(minX, minY)
+    this.fogSprite.scale.set(1 / scale)
+    this.fogSprite.alpha = 0.96
+  }
+
   private syncOverlay(state: SimState, overlay: OverlayMode): void {
     const overlayKey = `${overlay}:${Math.round(this.camera.x)}:${Math.round(this.camera.y)}:${this.camera.zoom.toFixed(2)}:${Math.floor(state.tick / 8)}:${state.tiles.filter((tile) => tile.surveyed).length}:${state.discoveries.length}:${state.buildings.map((b) => `${b.id}${b.priority}${b.stalled}`).join(',')}`
     if (overlayKey === this.lastOverlayKey) return
@@ -1327,7 +1442,7 @@ export class GameRenderer {
     this.clearLayer(this.overlayLayer)
     if (overlay === 'default') return
     for (const tile of state.tiles) {
-      if (tile.kind === 'ocean' || !this.tileOnScreen(tile.x, tile.y, tile.elevation)) continue
+      if (!tile.explored || tile.kind === 'ocean' || !this.tileOnScreen(tile.x, tile.y, tile.elevation)) continue
       if (overlay === 'deposits' && (!tile.deposit || tile.depositAmount <= 0)) continue
       const pos = isoToScreen(tile.x, tile.y, tile.elevation)
       const g = new Graphics()
@@ -1440,8 +1555,8 @@ export class GameRenderer {
       } else if (item.kind === 'bat_cave') {
         item.gfx.alpha = 0.35 + Math.max(0, Math.sin(t * 2.2 + i)) * 0.55
         item.gfx.x = Math.sin(t * 3.4 + i) * 3
-      } else if (item.kind === 'turtle' || item.kind === 'fishery' || item.kind === 'reef') {
-        item.gfx.alpha = 0.7 + Math.sin(t * 1.6 + i) * 0.18
+      } else if (item.kind === 'turtle_beach' || item.kind === 'fishing_bank' || item.kind === 'coral_reef' || item.kind === 'hot_springs') {
+        item.gfx.alpha = 0.82 + Math.sin(t * 1.6 + i) * 0.12
       }
     })
     this.drawMarineLife(t)
@@ -1506,81 +1621,213 @@ export class GameRenderer {
     const g = new Graphics()
     const health = tile.featureHealth / 100
     if (tile.feature === 'waterfall') {
-      g.moveTo(sx - 22, sy - 8)
-      g.lineTo(sx - 16, sy - 78)
-      g.lineTo(sx + 18, sy - 74)
-      g.lineTo(sx + 24, sy - 4)
+      g.ellipse(sx - 18, sy - 18, 16, 28)
+      g.fill({ color: 0x5d675c, alpha: 0.95 })
+      g.ellipse(sx + 20, sy - 16, 15, 26)
+      g.fill({ color: 0x6d7568, alpha: 0.95 })
+      g.moveTo(sx - 28, sy + 2)
+      g.quadraticCurveTo(sx - 22, sy - 46, sx - 8, sy - 62)
+      g.lineTo(sx + 10, sy - 60)
+      g.quadraticCurveTo(sx + 26, sy - 40, sx + 30, sy + 4)
       g.closePath()
-      g.fill({ color: 0x6d7a72, alpha: 0.92 })
-      g.moveTo(sx - 12, sy - 72)
-      g.lineTo(sx - 8, sy + 8)
-      g.lineTo(sx + 10, sy + 8)
-      g.lineTo(sx + 14, sy - 70)
+      g.fill({ color: 0x4e5a50, alpha: 0.9 })
+      g.moveTo(sx - 10, sy - 58)
+      g.quadraticCurveTo(sx - 14, sy - 20, sx - 8, sy + 8)
+      g.lineTo(sx + 12, sy + 8)
+      g.quadraticCurveTo(sx + 16, sy - 22, sx + 12, sy - 56)
       g.closePath()
-      g.fill({ color: 0xd8f6ff, alpha: 0.94 })
-      g.moveTo(sx - 4, sy - 68)
-      g.lineTo(sx - 2, sy + 4)
-      g.lineTo(sx + 5, sy + 4)
-      g.lineTo(sx + 6, sy - 66)
+      g.fill({ color: 0xb9ecf7, alpha: 0.92 })
+      g.moveTo(sx - 3, sy - 54)
+      g.quadraticCurveTo(sx - 1, sy - 16, sx + 1, sy + 6)
+      g.lineTo(sx + 6, sy + 6)
+      g.quadraticCurveTo(sx + 5, sy - 18, sx + 4, sy - 54)
       g.closePath()
-      g.fill({ color: 0xffffff, alpha: 0.88 })
-      g.ellipse(sx, sy + 10, 26, 10)
-      g.fill({ color: 0xe8fbff, alpha: 0.62 })
-      for (let i = 0; i < 8; i++) {
-        g.circle(sx - 10 + i * 3.2, sy - 18 - (i % 4) * 12, 2.6)
-        g.fill({ color: 0xffffff, alpha: 0.7 })
+      g.fill({ color: 0xffffff, alpha: 0.86 })
+      for (let i = 0; i < 7; i++) {
+        g.ellipse(sx - 12 + i * 4.2, sy - 28 - (i % 3) * 9, 2.2, 7)
+        g.fill({ color: 0xf7ffff, alpha: 0.55 })
       }
-      for (let i = 0; i < 5; i++) {
-        g.circle(sx - 14 + i * 7, sy - 6 - (i % 2) * 8, 7 + (i % 3))
+      g.ellipse(sx, sy + 12, 28, 11)
+      g.fill({ color: 0xd7f6ff, alpha: 0.55 })
+      g.ellipse(sx - 16, sy - 8, 10, 5)
+      g.fill({ color: 0x3f6a3c, alpha: 0.7 })
+      g.ellipse(sx + 18, sy - 4, 9, 4)
+      g.fill({ color: 0x4d7a44, alpha: 0.65 })
+      for (let i = 0; i < 6; i++) {
+        g.circle(sx - 16 + i * 6, sy + 8 - (i % 2) * 4, 5 + (i % 3))
         g.fill({ color: 0xf4fdff, alpha: 0.28 })
       }
     } else if (tile.feature === 'bat_cave') {
-      g.ellipse(sx, sy + 2, 34, 16)
-      g.fill({ color: 0x2a3324, alpha: 0.55 })
-      g.ellipse(sx, sy - 8, 30, 20)
-      g.fill({ color: 0x141a12, alpha: 0.96 })
-      g.ellipse(sx, sy - 18, 34, 12)
-      g.fill({ color: 0x3d5a38, alpha: 0.88 })
-      g.ellipse(sx - 10, sy - 16, 12, 6)
-      g.fill({ color: 0x4f7344, alpha: 0.8 })
-      g.ellipse(sx + 12, sy - 15, 11, 5)
-      g.fill({ color: 0x355832, alpha: 0.8 })
-      g.moveTo(sx - 18, sy - 16)
-      g.quadraticCurveTo(sx - 4, sy - 34, sx + 6, sy - 16)
-      g.quadraticCurveTo(sx + 16, sy - 34, sx + 26, sy - 14)
-      g.stroke({ width: 2.2, color: 0x1a1814, alpha: 0.9 })
-      g.moveTo(sx + 20, sy - 28)
-      g.quadraticCurveTo(sx + 26, sy - 34, sx + 32, sy - 28)
-      g.stroke({ width: 1.5, color: 0x1a1814, alpha: 0.75 })
-    } else if (tile.feature === 'reef') {
-      g.ellipse(sx, sy + 4, 24, 11)
-      g.fill({ color: 0x3ec6b8, alpha: 0.28 })
-      const colors = [0xff7a6a, 0xf0c35a, 0x6ad0c4, 0xe08ad0, 0xff9a4a]
-      for (let i = 0; i < 8; i++) {
-        g.circle(sx - 16 + (i % 4) * 9, sy + (i < 4 ? 0 : 7), 5.2 + (i % 3))
-        g.fill({ color: colors[i % colors.length], alpha: 0.72 + health * 0.22 })
-      }
-    } else if (tile.feature === 'turtle') {
-      g.ellipse(sx - 8, sy + 5, 7, 2.6)
-      g.fill({ color: 0xc8b48a, alpha: 0.7 })
-      g.ellipse(sx + 5, sy + 8, 6, 2.2)
-      g.fill({ color: 0xc8b48a, alpha: 0.6 })
-      g.ellipse(sx + 16, sy + 12, 9, 4)
-      g.fill({ color: 0x3f7a52, alpha: 0.82 })
-      g.circle(sx + 24, sy + 11, 2.4)
-      g.fill({ color: 0x2f5a3c, alpha: 0.82 })
-    } else if (tile.feature === 'fishery') {
-      g.ellipse(sx, sy + 4, 20, 8)
-      g.stroke({ width: 1.8, color: 0xd8fff4, alpha: 0.7 })
-      g.ellipse(sx, sy + 4, 11, 4.4)
-      g.stroke({ width: 1.3, color: 0xf4efe0, alpha: 0.5 })
-      g.moveTo(sx + 18, sy + 10)
-      g.lineTo(sx + 34, sy + 7)
-      g.lineTo(sx + 31, sy + 14)
+      g.ellipse(sx, sy + 6, 36, 14)
+      g.fill({ color: 0x2c3328, alpha: 0.5 })
+      g.moveTo(sx - 32, sy + 4)
+      g.quadraticCurveTo(sx - 28, sy - 28, sx - 8, sy - 36)
+      g.quadraticCurveTo(sx + 18, sy - 40, sx + 32, sy - 8)
+      g.quadraticCurveTo(sx + 20, sy + 10, sx - 32, sy + 4)
+      g.fill({ color: 0x6a6254, alpha: 0.95 })
+      g.moveTo(sx - 16, sy + 2)
+      g.quadraticCurveTo(sx - 14, sy - 22, sx, sy - 26)
+      g.quadraticCurveTo(sx + 16, sy - 22, sx + 18, sy + 2)
       g.closePath()
-      g.fill({ color: 0x8a5a32, alpha: 0.92 })
+      g.fill({ color: 0x1a1612, alpha: 0.96 })
+      g.ellipse(sx - 18, sy - 18, 12, 6)
+      g.fill({ color: 0x3f6b38, alpha: 0.85 })
+      g.ellipse(sx + 14, sy - 20, 13, 6)
+      g.fill({ color: 0x4d7c42, alpha: 0.8 })
+      g.ellipse(sx + 2, sy - 30, 16, 7)
+      g.fill({ color: 0x355832, alpha: 0.78 })
+      for (let i = 0; i < 5; i++) {
+        const bx = sx - 10 + i * 7
+        const by = sy - 34 - (i % 2) * 6
+        g.moveTo(bx, by)
+        g.quadraticCurveTo(bx + 4, by - 5, bx + 8, by)
+        g.quadraticCurveTo(bx + 4, by + 2, bx, by)
+        g.fill({ color: 0x241c16, alpha: 0.9 })
+      }
+    } else if (tile.feature === 'coral_reef') {
+      g.ellipse(sx, sy + 6, 28, 12)
+      g.fill({ color: 0x2aa8b0, alpha: 0.28 })
+      const fans = [0xff7a6a, 0xf0c35a, 0x6ad0c4, 0xe08ad0, 0xff9a4a, 0x7ddea0]
+      for (let i = 0; i < 6; i++) {
+        const fx = sx - 18 + i * 7
+        const fy = sy + (i % 2) * 4
+        g.moveTo(fx, fy + 8)
+        g.quadraticCurveTo(fx - 6, fy - 4, fx, fy - 12)
+        g.quadraticCurveTo(fx + 6, fy - 4, fx, fy + 8)
+        g.fill({ color: fans[i], alpha: 0.7 + health * 0.22 })
+      }
+      g.ellipse(sx + 4, sy + 8, 10, 4)
+      g.fill({ color: 0xf4efe0, alpha: 0.35 })
+    } else if (tile.feature === 'turtle_beach') {
+      g.ellipse(sx, sy + 8, 30, 10)
+      g.fill({ color: 0xe6d3a4, alpha: 0.45 })
+      for (let i = 0; i < 5; i++) {
+        g.ellipse(sx - 16 + i * 7, sy + 6 + (i % 2) * 3, 3.2, 1.6)
+        g.fill({ color: 0xc8b48a, alpha: 0.8 })
+      }
+      g.ellipse(sx + 10, sy + 10, 11, 5)
+      g.fill({ color: 0x3f7a52, alpha: 0.9 })
+      g.circle(sx + 20, sy + 9, 2.6)
+      g.fill({ color: 0x2f5a3c, alpha: 0.9 })
+      g.ellipse(sx - 8, sy + 12, 6, 2.4)
+      g.fill({ color: 0xd8c49a, alpha: 0.7 })
+    } else if (tile.feature === 'fishing_bank') {
+      g.ellipse(sx - 4, sy + 6, 22, 8)
+      g.fill({ color: 0x3aa0b0, alpha: 0.28 })
+      g.ellipse(sx + 8, sy + 4, 8, 3)
+      g.fill({ color: 0xd8fff4, alpha: 0.35 })
+      g.moveTo(sx - 16, sy + 10)
+      g.quadraticCurveTo(sx - 2, sy + 16, sx + 14, sy + 9)
+      g.lineTo(sx + 10, sy + 4)
+      g.quadraticCurveTo(sx - 2, sy + 8, sx - 16, sy + 10)
+      g.fill({ color: 0x8a5a32, alpha: 0.95 })
+      g.moveTo(sx - 2, sy + 6)
+      g.lineTo(sx - 2, sy - 12)
+      g.stroke({ width: 1.4, color: 0x5a3a22, alpha: 0.9 })
+      g.moveTo(sx - 2, sy - 12)
+      g.lineTo(sx + 10, sy - 4)
+      g.lineTo(sx - 2, sy - 2)
+      g.fill({ color: 0xf4efe0, alpha: 0.85 })
+    } else if (tile.feature === 'bauxite_pit') {
+      g.ellipse(sx, sy + 4, 30, 13)
+      g.fill({ color: 0x8a4030, alpha: 0.55 })
+      g.ellipse(sx, sy + 2, 22, 9)
+      g.fill({ color: 0xb55238, alpha: 0.9 })
+      g.ellipse(sx - 2, sy + 3, 12, 5)
+      g.fill({ color: 0x6e2e22, alpha: 0.85 })
+      g.moveTo(sx + 14, sy - 2)
+      g.lineTo(sx + 26, sy - 16)
+      g.lineTo(sx + 30, sy - 12)
+      g.lineTo(sx + 18, sy + 2)
+      g.fill({ color: 0x6a5344, alpha: 0.9 })
+      g.ellipse(sx - 16, sy - 6, 8, 4)
+      g.fill({ color: 0xc46a48, alpha: 0.7 })
+    } else if (tile.feature === 'botanical_outpost') {
+      g.ellipse(sx, sy + 8, 26, 9)
+      g.fill({ color: 0x3d5a34, alpha: 0.4 })
+      g.rect(sx - 16, sy - 10, 32, 16)
+      g.fill({ color: 0xc8d8c0, alpha: 0.55 })
+      g.moveTo(sx - 18, sy - 10)
+      g.lineTo(sx, sy - 26)
+      g.lineTo(sx + 18, sy - 10)
+      g.closePath()
+      g.fill({ color: 0x8fb8a4, alpha: 0.7 })
+      g.rect(sx - 4, sy - 4, 8, 10)
+      g.fill({ color: 0x5a4634, alpha: 0.85 })
+      g.ellipse(sx - 20, sy + 2, 7, 10)
+      g.fill({ color: 0x2f6a38, alpha: 0.8 })
+      g.ellipse(sx + 20, sy + 1, 6, 9)
+      g.fill({ color: 0x3d7a42, alpha: 0.78 })
+    } else if (tile.feature === 'terrace_shrine') {
+      g.ellipse(sx, sy + 16, 40, 14)
+      g.fill({ color: 0x243022, alpha: 0.42 })
+      const terraces = [
+        { w: 38, y: 12, top: 0xcbbfa4, side: 0x7a7262 },
+        { w: 31, y: 3, top: 0x93a276, side: 0x5e6a50 },
+        { w: 24, y: -6, top: 0xd2c6aa, side: 0x7c7464 },
+        { w: 18, y: -15, top: 0x84946c, side: 0x566248 },
+      ]
+      for (const terrace of terraces) {
+        g.moveTo(sx - terrace.w, sy + terrace.y)
+        g.lineTo(sx + terrace.w, sy + terrace.y)
+        g.lineTo(sx + terrace.w - 7, sy + terrace.y - 8)
+        g.lineTo(sx - terrace.w + 7, sy + terrace.y - 8)
+        g.closePath()
+        g.fill({ color: terrace.top, alpha: 0.97 })
+        g.moveTo(sx - terrace.w, sy + terrace.y)
+        g.lineTo(sx + terrace.w, sy + terrace.y)
+        g.lineTo(sx + terrace.w, sy + terrace.y + 6)
+        g.lineTo(sx - terrace.w, sy + terrace.y + 6)
+        g.closePath()
+        g.fill({ color: terrace.side, alpha: 0.94 })
+      }
+      g.moveTo(sx - 5, sy + 14)
+      g.lineTo(sx + 5, sy + 14)
+      g.lineTo(sx + 3.5, sy - 18)
+      g.lineTo(sx - 3.5, sy - 18)
+      g.closePath()
+      g.fill({ color: 0xefe6d2, alpha: 0.94 })
+      g.rect(sx - 13, sy - 40, 26, 20)
+      g.fill({ color: 0xe0d4ba, alpha: 0.97 })
+      g.rect(sx - 10, sy - 36, 5, 14)
+      g.fill({ color: 0x8d8372, alpha: 0.85 })
+      g.rect(sx + 5, sy - 36, 5, 14)
+      g.fill({ color: 0x8d8372, alpha: 0.85 })
+      g.rect(sx - 3, sy - 32, 6, 12)
+      g.fill({ color: 0x5a4634, alpha: 0.9 })
+      g.moveTo(sx - 18, sy - 40)
+      g.lineTo(sx, sy - 60)
+      g.lineTo(sx + 18, sy - 40)
+      g.closePath()
+      g.fill({ color: 0x4f6a40, alpha: 0.96 })
+      g.moveTo(sx - 13, sy - 40)
+      g.lineTo(sx, sy - 54)
+      g.lineTo(sx + 13, sy - 40)
+      g.closePath()
+      g.fill({ color: 0x7ea066, alpha: 0.78 })
+      g.ellipse(sx - 24, sy - 4, 8, 13)
+      g.fill({ color: 0x2f6a38, alpha: 0.86 })
+      g.ellipse(sx + 25, sy, 7, 12)
+      g.fill({ color: 0x3d7a42, alpha: 0.84 })
+      g.ellipse(sx - 16, sy + 10, 9, 4)
+      g.fill({ color: 0x4d7a3c, alpha: 0.74 })
+      g.ellipse(sx + 14, sy + 8, 7, 3.2)
+      g.fill({ color: 0x5b8a46, alpha: 0.7 })
+    } else if (tile.feature === 'hot_springs') {
+      g.ellipse(sx, sy + 6, 26, 11)
+      g.fill({ color: 0x6d6758, alpha: 0.7 })
+      g.ellipse(sx - 6, sy + 4, 14, 7)
+      g.fill({ color: 0x3ec6c0, alpha: 0.85 })
+      g.ellipse(sx + 10, sy + 6, 10, 5)
+      g.fill({ color: 0xd6d06a, alpha: 0.8 })
+      g.ellipse(sx - 4, sy + 3, 6, 3)
+      g.fill({ color: 0xe8fff8, alpha: 0.45 })
+      for (let i = 0; i < 4; i++) {
+        g.ellipse(sx - 8 + i * 6, sy - 10 - (i % 2) * 6, 5, 8)
+        g.fill({ color: 0xf4f7f2, alpha: 0.28 })
+      }
     }
-    const aboveCanopy = tile.feature === 'waterfall' || tile.feature === 'bat_cave'
+    const aboveCanopy = tile.feature === 'waterfall' || tile.feature === 'bat_cave' || tile.feature === 'terrace_shrine' || tile.feature === 'botanical_outpost' || tile.feature === 'hot_springs' || tile.feature === 'bauxite_pit'
     g.zIndex = aboveCanopy ? 41500 + sy : sy + 2
     this.objects.addChild(g)
     this.decorSprites.push({ sprite: g, x: tile.x, y: tile.y, pin: aboveCanopy })

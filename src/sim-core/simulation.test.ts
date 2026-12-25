@@ -75,7 +75,8 @@ describe('sim-core', () => {
     expect(a.getState().tiles.some((t) => t.hiddenSite === 'sanctuary')).toBe(true)
     expect(a.getState().width).toBe(96)
     expect(a.getState().tiles).toHaveLength(96 * 96)
-    expect(a.getState().tiles.every((tile) => tile.explored)).toBe(true)
+    expect(a.getState().tiles.some((tile) => tile.explored)).toBe(true)
+    expect(a.getState().tiles.some((tile) => !tile.explored)).toBe(true)
   })
 
   it('generates a 96×96 island and 16×16 chunk metadata', () => {
@@ -143,12 +144,12 @@ describe('sim-core', () => {
     expect(sim.getState().agents.find((a) => a.id === scout.id)?.tasks).toHaveLength(3)
   })
 
-  it('reveals hidden discoveries without fog of war', () => {
+  it('reveals hidden discoveries after the scout reaches them', () => {
     const sim = new Simulation(1995)
     sim.setSpeed(1)
     const scout = sim.getState().agents.find((a) => a.role === 'scout')!
     const site = sim.getState().tiles.find((t) => t.hiddenSite === 'orchids')!
-    expect(sim.getState().tiles.every((tile) => tile.explored)).toBe(true)
+    expect(site.explored).toBe(false)
     expect(site.discovered).toBe(false)
     expect(sim.dispatch({ agentId: scout.id, kind: 'explore', x: site.x, y: site.y }).ok).toBe(true)
     finishAgent(sim, scout.id)
@@ -466,7 +467,7 @@ describe('sim-core', () => {
     const migrated = deserializeState(JSON.stringify(raw))
     expect(migrated.width).toBe(28)
     expect(migrated.tiles).toHaveLength(28 * 28)
-    expect(migrated.version).toBe(4)
+    expect(migrated.version).toBe(5)
     expect(migrated.village.population).toBeGreaterThan(0)
     expect(migrated.agents[0].name).toBeTruthy()
     expect(migrated.tiles.every((tile) => tile.explored)).toBe(true)
@@ -475,11 +476,11 @@ describe('sim-core', () => {
     const raw2 = JSON.parse(serializeState(v2)) as { version: number }
     raw2.version = 2
     const migrated2 = deserializeState(JSON.stringify(raw2))
-    expect(migrated2.version).toBe(4)
+    expect(migrated2.version).toBe(5)
     expect(migrated2.width).toBe(48)
 
     expect(() => deserializeState(JSON.stringify({ version: 1, tiles: [{ x: 0 }], agents: [], buildings: [] }))).toThrow()
-    expect(migrated.tiles.some((tile) => tile.feature === 'waterfall' || tile.feature === 'reef')).toBe(true)
+    expect(migrated.tiles.some((tile) => tile.feature === 'waterfall' || tile.feature === 'coral_reef')).toBe(true)
   })
 
   it('places waterfalls, bat caves, reefs, turtle sites, and fisheries', () => {
@@ -487,9 +488,13 @@ describe('sim-core', () => {
     const tiles = sim.getState().tiles
     expect(tiles.some((tile) => tile.feature === 'waterfall')).toBe(true)
     expect(tiles.some((tile) => tile.feature === 'bat_cave')).toBe(true)
-    expect(tiles.some((tile) => tile.feature === 'reef' && tile.kind === 'ocean')).toBe(true)
-    expect(tiles.some((tile) => tile.feature === 'turtle' && tile.kind === 'sand')).toBe(true)
-    expect(tiles.some((tile) => tile.feature === 'fishery' && tile.kind === 'ocean')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'coral_reef' && tile.kind === 'ocean')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'turtle_beach' && tile.kind === 'sand')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'fishing_bank' && tile.kind === 'ocean')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'bauxite_pit')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'botanical_outpost')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'terrace_shrine')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'hot_springs')).toBe(true)
     const before = sim.getState().biodiversity
     const fall = tiles.find((tile) => tile.feature === 'waterfall')!
     const scout = sim.getState().agents.find((agent) => agent.role === 'scout')!
