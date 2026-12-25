@@ -1,7 +1,7 @@
 import { fbm, hash2, valueNoise } from '../sim-core/rng.ts'
 import type { SimState, Tile } from '../sim-core/index.ts'
 import type { GroundTextures } from './assets.ts'
-import { isoToScreen, screenToIso, TILE_H, TILE_W } from './iso.ts'
+import { ELEV_STEP, isoToScreen, screenToIso, TILE_H, TILE_W } from './iso.ts'
 
 export interface TerrainFrame {
   canvas: HTMLCanvasElement
@@ -43,7 +43,7 @@ export function terrainBounds(width: number, height: number, scale = terrainScal
   ]
   const minX = Math.min(...corners.map((c) => c.sx)) - TILE_W
   const maxX = Math.max(...corners.map((c) => c.sx)) + TILE_W
-  const minY = Math.min(...corners.map((c) => c.sy)) - TILE_H * 2
+  const minY = Math.min(...corners.map((c) => c.sy)) - TILE_H * 2 - 3 * ELEV_STEP
   const maxY = Math.max(...corners.map((c) => c.sy)) + TILE_H * 2
   return {
     originX: minX - PAD,
@@ -152,7 +152,7 @@ function rasterChunk(
     for (let px = 0; px < canvasW; px++) {
       const sx = originX + px / scale
       const warp = (valueNoise(sx * 0.018, sy * 0.024, state.seed) - 0.5) * 8
-      const iso = screenToIso(sx + warp, sy + warp * 0.4)
+      const iso = elevatedIso(state, sx + warp, sy + warp * 0.4)
       const sample = sampleIsland(state, iso.x, iso.y, fields.landMask, fields.landDist, fields.oceanDist, fields.riverDist, ground, sx, sy)
       const i = (py * canvasW + px) * 4
       data[i] = sample.r
@@ -538,7 +538,7 @@ function paintCoastDetails(
     const nearOcean = neighbors(state, tile).some((n) => n.kind === 'ocean')
     if (!nearOcean) continue
     if (hash2(tile.x, tile.y, state.seed + 21) < 0.62) continue
-    const pos = isoToScreen(tile.x, tile.y, 0)
+    const pos = isoToScreen(tile.x, tile.y, tile.elevation)
     const x = (pos.sx - originX) * scale
     const y = (pos.sy - originY) * scale
     ctx.fillStyle = 'rgba(92, 88, 78, 0.55)'
@@ -590,8 +590,10 @@ function paintVillageYards(
   if (!hq) return
   for (const building of state.buildings) {
     if (building.kind !== 'village') continue
-    const pos = isoToScreen(building.x, building.y, 0)
-    const from = isoToScreen(hq.x, hq.y, 0)
+    const villageTile = state.tiles[building.y * state.width + building.x]
+    const hqTile = state.tiles[hq.y * state.width + hq.x]
+    const pos = isoToScreen(building.x, building.y, villageTile?.elevation ?? 0)
+    const from = isoToScreen(hq.x, hq.y, hqTile?.elevation ?? 0)
     ctx.strokeStyle = 'rgba(138, 108, 64, 0.28)'
     ctx.lineWidth = Math.max(1.4, 3.2 * scale)
     ctx.lineCap = 'round'
@@ -736,6 +738,15 @@ function bilerp(
 function fieldAt(state: SimState, field: Float32Array, x: number, y: number, fallback: number): number {
   if (x < 0 || y < 0 || x >= state.width || y >= state.height) return fallback
   return field[y * state.width + x]
+}
+
+function elevatedIso(state: SimState, sx: number, sy: number): { x: number; y: number } {
+  let iso = screenToIso(sx, sy)
+  for (let i = 0; i < 3; i++) {
+    const elevation = sampleElevation(state, iso.x, iso.y)
+    iso = screenToIso(sx, sy + elevation * ELEV_STEP)
+  }
+  return iso
 }
 
 function sampleElevation(state: SimState, fx: number, fy: number): number {

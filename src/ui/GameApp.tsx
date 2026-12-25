@@ -206,6 +206,7 @@ export function GameApp() {
     hover: null as { x: number; y: number } | null,
     tool: 'inspect' as ToolMode,
     buildKind: 'logging_camp' as BuildingKind,
+    selectedTile: null as { x: number; y: number } | null,
   })
 
   const [locale, setLocale] = useState<Locale>(() => readStoredLocale())
@@ -392,6 +393,8 @@ export function GameApp() {
               reforestMarks,
               buildPreview,
               reasonLabel,
+              tool: uiRef.current.tool,
+              selectedTile: uiRef.current.selectedTile,
             },
             dt,
           )
@@ -451,6 +454,7 @@ export function GameApp() {
     const state = sim.getState()
     const agent = state.agents.find((a) => a.id === uiRef.current.selectedAgentId)
     const tile = state.tiles[y * state.width + x]
+    uiRef.current.selectedTile = { x, y }
     setHud((prev) => ({ ...prev, selectedTile: { x, y }, pendingAction: null }))
     audioRef.current.playArrival(locationForTile(state, x, y))
     audioRef.current.setLocation(locationForTile(state, x, y))
@@ -537,6 +541,7 @@ export function GameApp() {
     const result = sim.dispatch({ agentId: scout.id, kind: 'reforest', x, y })
     if (result.ok) audioRef.current.play('dispatch')
     else toast(result.reason as MessageKey)
+    uiRef.current.selectedTile = { x, y }
     pushHud({ pendingAction: null, selectedTile: { x, y } })
   }
 
@@ -1214,6 +1219,7 @@ export function GameApp() {
                     title={t('hud.deselect')}
                     onClick={() => {
                       deselectAgent()
+                      uiRef.current.selectedTile = null
                       pushHud({ selectedTile: null, pendingAction: null })
                     }}
                   >

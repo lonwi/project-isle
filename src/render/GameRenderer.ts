@@ -15,7 +15,7 @@ import {
 } from './agentAssets.ts'
 import { loadAssetPack, spriteAnchor, spritePixelWidth, spriteTexture, type AssetPack } from './assets.ts'
 import { bakeAtlas, type Atlas } from './atlas.ts'
-import { isoToScreen, screenToIso, TILE_H, TILE_W } from './iso.ts'
+import { ELEV_STEP, isoToScreen, screenToIso, TILE_H, TILE_W } from './iso.ts'
 import {
   buildingSpriteId,
   buildingWorldWidth,
@@ -42,6 +42,8 @@ export interface RenderUi {
   reforestMarks?: { x: number; y: number; elevation?: number }[]
   buildPreview?: BuildPreview | null
   reasonLabel?: string | null
+  tool?: 'inspect' | 'build' | 'forest' | 'explore'
+  selectedTile?: { x: number; y: number } | null
 }
 
 export interface CameraView {
@@ -251,7 +253,7 @@ export class GameRenderer {
   }
 
   jumpToTile(x: number, y: number): void {
-    const pos = isoToScreen(x, y, 0)
+    const pos = isoToScreen(x, y, this.tileElevation(x, y))
     const viewW = this.app.screen.width
     const viewH = this.app.screen.height
     this.camera.tx = viewW / 2 - pos.sx * this.camera.tz
@@ -262,7 +264,7 @@ export class GameRenderer {
 
   focusTile(x: number, y: number): void {
     if (this.camera.tz < 1.05) this.camera.tz = 1.05
-    const pos = isoToScreen(x, y, 0)
+    const pos = isoToScreen(x, y, this.tileElevation(x, y))
     const viewW = this.app.screen.width
     const viewH = this.app.screen.height
     this.camera.tx = viewW / 2 - pos.sx * this.camera.tz
@@ -332,7 +334,7 @@ export class GameRenderer {
     ]
     const minX = Math.min(...corners.map((c) => c.sx)) - 6
     const maxX = Math.max(...corners.map((c) => c.sx)) + 6
-    const minY = Math.min(...corners.map((c) => c.sy)) - 6
+    const minY = Math.min(...corners.map((c) => c.sy)) - 6 - 3 * ELEV_STEP
     const maxY = Math.max(...corners.map((c) => c.sy)) + 6
     const zoom = this.camera.tz
     const padX = viewW / 2
@@ -455,8 +457,7 @@ export class GameRenderer {
       }
     }
     if (best) return { x: best.x, y: best.y }
-    if (guessX < 0 || guessY < 0 || guessX >= this.mapW || guessY >= this.mapH) return null
-    return { x: guessX, y: guessY }
+    return null
   }
 
   private pickAgent(px: number, py: number): string | null {
@@ -599,7 +600,7 @@ export class GameRenderer {
       sprite.anchor.set(0.5)
       sprite.tint = 0xf7fffb
       sprite.alpha = 0.42
-      const pos = isoToScreen(tile.x, tile.y, 0)
+      const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
       sprite.position.set(pos.sx, pos.sy + 8)
       sprite.scale.set(0.92, 0.7)
       sprite.rotation = ((tile.x + tile.y) % 5) * 0.18 - 0.3
@@ -611,7 +612,7 @@ export class GameRenderer {
       sprite.anchor.set(0.5)
       sprite.tint = 0xd8fff6
       sprite.alpha = 0.22
-      const pos = isoToScreen(tile.x, tile.y, 0)
+      const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
       sprite.position.set(pos.sx + 10, pos.sy + 14)
       sprite.scale.set(0.55, 0.4)
       this.waterFx.addChild(sprite)
@@ -1046,7 +1047,7 @@ export class GameRenderer {
       .map(([dx, dy]) => state.tiles[(y + dy) * state.width + (x + dx)])
       .find((tile) => tile && (tile.kind === 'ocean' || tile.kind === 'river'))
     if (!water) return
-    const pos = isoToScreen(water.x, water.y, 0)
+    const pos = isoToScreen(water.x, water.y, water.elevation)
     this.placePackedSprite('jetty_canoe', pos.sx, pos.sy + 4, 67 / 240, water.x < x, 0xffffff, 0.22, water.x, water.y, false)
   }
 
@@ -1079,42 +1080,110 @@ export class GameRenderer {
     if (!this.atlas) return
     const guide = ui.guideTiles ?? []
     const reforest = ui.reforestMarks ?? []
-    const highlightKey = `${ui.hover?.x ?? ''},${ui.hover?.y ?? ''}:${ui.eligible.filter((t) => t.reachable).map((t) => `${t.x},${t.y}`).join(';')}:${guide.map((t) => `${t.x},${t.y}`).join(';')}:${reforest.map((t) => `${t.x},${t.y}`).join(';')}:${ui.buildPreview?.kind ?? ''}`
+    const tool = ui.tool ?? 'inspect'
+    const highlightKey = `${tool}:${ui.hover?.x ?? ''},${ui.hover?.y ?? ''}:${ui.selectedTile?.x ?? ''},${ui.selectedTile?.y ?? ''}:${ui.eligible.filter((t) => t.reachable).map((t) => `${t.x},${t.y}`).join(';')}:${guide.map((t) => `${t.x},${t.y}`).join(';')}:${reforest.map((t) => `${t.x},${t.y}`).join(';')}:${ui.buildPreview?.kind ?? ''}`
     if (highlightKey === this.lastHighlightKey) return
     this.lastHighlightKey = highlightKey
     this.clearLayer(this.highlights)
-    if (ui.buildPreview) return
-    const marked = new Set<string>()
-    for (const tile of reforest) {
-      const key = `r:${tile.x},${tile.y}`
-      if (marked.has(key)) continue
-      marked.add(key)
-      const pos = isoToScreen(tile.x, tile.y, tile.elevation ?? 0)
-      const g = new Graphics()
-      this.drawDiamond(g, pos.sx, pos.sy, 0x3dcc8a, 0.22, 0x9dffd0, 1, 3.1)
-      g.circle(pos.sx, pos.sy - 26, 5.4)
-      g.fill({ color: 0x9dffd0, alpha: 0.98 })
-      g.stroke({ width: 1.4, color: 0x0d3a28, alpha: 0.9 })
-      g.moveTo(pos.sx, pos.sy - 32)
-      g.lineTo(pos.sx, pos.sy - 20)
-      g.stroke({ width: 1.6, color: 0x1f7a4a, alpha: 0.95 })
-      this.highlights.addChild(g)
+
+    if (tool === 'forest') {
+      const focus = this.forestFocus(ui, reforest)
+      for (const tile of reforest) {
+        if (focus && tile.x === focus.x && tile.y === focus.y) continue
+        const pos = isoToScreen(tile.x, tile.y, tile.elevation ?? this.tileElevation(tile.x, tile.y))
+        const g = new Graphics()
+        this.fillDiamond(g, pos.sx, pos.sy, 0x3dcc8a, 0.18)
+        this.highlights.addChild(g)
+      }
+      if (focus) this.drawForestFocus(focus.x, focus.y, focus.elevation)
+      return
     }
-    for (const tile of [...ui.eligible.filter((t) => t.reachable), ...guide]) {
-      const key = `${tile.x},${tile.y}`
-      if (marked.has(key) || marked.has(`r:${key}`)) continue
-      marked.add(key)
-      const pos = isoToScreen(tile.x, tile.y, 0)
+
+    if (tool === 'build') {
+      for (const tile of ui.eligible.filter((item) => item.reachable)) {
+        if (ui.hover && tile.x === ui.hover.x && tile.y === ui.hover.y) continue
+        const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
+        const g = new Graphics()
+        this.fillDiamond(g, pos.sx, pos.sy, 0xd6f096, 0.12)
+        this.highlights.addChild(g)
+      }
+      return
+    }
+
+    if (tool === 'explore') {
+      if (ui.hover) {
+        const neighbors = ui.eligible
+          .filter((tile) => tile.reachable && Math.max(Math.abs(tile.x - ui.hover!.x), Math.abs(tile.y - ui.hover!.y)) === 1)
+          .slice(0, 2)
+        for (const tile of neighbors) {
+          const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
+          const g = new Graphics()
+          this.fillDiamond(g, pos.sx, pos.sy, 0xd6f096, 0.08)
+          this.highlights.addChild(g)
+        }
+        const pos = isoToScreen(ui.hover.x, ui.hover.y, this.tileElevation(ui.hover.x, ui.hover.y))
+        const g = new Graphics()
+        this.drawDiamond(g, pos.sx, pos.sy, 0xfff4c8, 0.06, 0xfff4c8, 0.92, 1.6)
+        this.highlights.addChild(g)
+      }
+      return
+    }
+
+    for (const tile of guide) {
+      const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
       const g = new Graphics()
-      this.drawDiamond(g, pos.sx, pos.sy, 0xd6f096, 0.22, 0xe8f6b8, 0.7)
+      this.drawDiamond(g, pos.sx, pos.sy, 0xd6f096, 0.1, 0xe8f6b8, 0.55, 1.4)
       this.highlights.addChild(g)
     }
     if (ui.hover) {
+      const pos = isoToScreen(ui.hover.x, ui.hover.y, this.tileElevation(ui.hover.x, ui.hover.y))
       const g = new Graphics()
-      const pos = isoToScreen(ui.hover.x, ui.hover.y, 0)
-      this.drawDiamond(g, pos.sx, pos.sy, 0xfff4c8, 0.08, 0xfff4c8, 0.9)
+      this.drawDiamond(g, pos.sx, pos.sy, 0xfff4c8, 0.06, 0xfff4c8, 0.9, 1.5)
       this.highlights.addChild(g)
     }
+  }
+
+  private forestFocus(
+    ui: RenderUi,
+    reforest: { x: number; y: number; elevation?: number }[],
+  ): { x: number; y: number; elevation: number } | null {
+    const hover = ui.hover
+    if (hover) {
+      const mark = reforest.find((tile) => tile.x === hover.x && tile.y === hover.y)
+      if (mark) return { x: mark.x, y: mark.y, elevation: mark.elevation ?? this.tileElevation(mark.x, mark.y) }
+    }
+    const selected = ui.selectedTile
+    if (selected) {
+      const mark = reforest.find((tile) => tile.x === selected.x && tile.y === selected.y)
+      if (mark) return { x: mark.x, y: mark.y, elevation: mark.elevation ?? this.tileElevation(mark.x, mark.y) }
+    }
+    return null
+  }
+
+  private drawForestFocus(x: number, y: number, elevation: number): void {
+    const pos = isoToScreen(x, y, elevation)
+    const g = new Graphics()
+    this.drawDiamond(g, pos.sx, pos.sy, 0x3dcc8a, 0.16, 0x9dffd0, 0.95, 1.8)
+    g.circle(pos.sx, pos.sy - 16, 3.2)
+    g.fill({ color: 0x9dffd0, alpha: 0.95 })
+    g.moveTo(pos.sx, pos.sy - 20)
+    g.lineTo(pos.sx, pos.sy - 12)
+    g.stroke({ width: 1.3, color: 0x1f7a4a, alpha: 0.9 })
+    this.highlights.addChild(g)
+  }
+
+  private tileElevation(x: number, y: number): number {
+    if (x < 0 || y < 0 || x >= this.mapW || y >= this.mapH) return 0
+    return this.elevations[y * this.mapW + x] ?? 0
+  }
+
+  private fillDiamond(g: Graphics, sx: number, sy: number, fill: number, fillAlpha: number): void {
+    g.moveTo(sx, sy - TILE_H / 2)
+    g.lineTo(sx + TILE_W / 2, sy)
+    g.lineTo(sx, sy + TILE_H / 2)
+    g.lineTo(sx - TILE_W / 2, sy)
+    g.closePath()
+    g.fill({ color: fill, alpha: fillAlpha })
   }
 
   private drawDiamond(g: Graphics, sx: number, sy: number, fill: number, fillAlpha: number, stroke: number, strokeAlpha: number, width = 1.8): void {
@@ -1263,10 +1332,10 @@ export class GameRenderer {
       const pos = isoToScreen(tile.x, tile.y, tile.elevation)
       const g = new Graphics()
       if (overlay === 'survey') {
-        if (tile.surveyed) {
-          this.drawDiamond(g, pos.sx, pos.sy, 0x3ec6c0, 0.2, 0xf0d27a, 0.88, 2.1)
-        } else {
-          this.drawDiamond(g, pos.sx, pos.sy, 0x102018, 0.2, 0x1a2820, 0.18, 1.1)
+        if (tile.surveyed) this.fillDiamond(g, pos.sx, pos.sy, 0x3ec6c0, 0.12)
+        else {
+          g.destroy()
+          continue
         }
         this.overlayLayer.addChild(g)
         continue
@@ -1290,8 +1359,10 @@ export class GameRenderer {
       if (!hq) return
       for (const building of state.buildings) {
         if (building.kind === 'hq' || building.kind === 'road') continue
-        const a = isoToScreen(building.x, building.y, 0)
-        const b = isoToScreen(hq.x, hq.y, 0)
+        const buildingTile = state.tiles[building.y * state.width + building.x]
+        const hqTile = state.tiles[hq.y * state.width + hq.x]
+        const a = isoToScreen(building.x, building.y, buildingTile?.elevation ?? 0)
+        const b = isoToScreen(hq.x, hq.y, hqTile?.elevation ?? 0)
         const line = new Graphics()
         line.moveTo(a.sx, a.sy)
         line.lineTo(b.sx, b.sy)
@@ -1309,7 +1380,7 @@ export class GameRenderer {
       occupied.add(`${Math.round(visual.isoX)},${Math.round(visual.isoY)}`)
     }
     for (const item of this.decorSprites) {
-      const onScreen = this.tileOnScreen(item.x, item.y, 0)
+      const onScreen = this.tileOnScreen(item.x, item.y, this.tileElevation(item.x, item.y))
       const small = item.small || (item.sprite instanceof Sprite && item.sprite.texture.width <= 36)
       const covered = occupied.has(`${item.x},${item.y}`) && !small && !item.pin && !item.building
       item.sprite.visible = onScreen && !covered && !(hideSmall && small && !item.pin)
@@ -1381,7 +1452,7 @@ export class GameRenderer {
     const coast = this.coastTiles.slice(0, 48)
     for (let i = 0; i < coast.length; i++) {
       const tile = coast[i]
-      const pos = isoToScreen(tile.x, tile.y, 0)
+      const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
       const lap = Math.sin(t * 1.7 + i * 0.6) * 3
       this.waterAnim.moveTo(pos.sx - 16, pos.sy + 8 + lap)
       this.waterAnim.quadraticCurveTo(pos.sx, pos.sy + 12 + lap, pos.sx + 16, pos.sy + 8 + lap)
@@ -1390,14 +1461,14 @@ export class GameRenderer {
     const rivers = this.riverTiles.filter((_, i) => i % 2 === 0).slice(0, 40)
     for (let i = 0; i < rivers.length; i++) {
       const tile = rivers[i]
-      const pos = isoToScreen(tile.x, tile.y, 0)
+      const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
       const flow = ((t * 18 + i * 7) % 16) - 8
       this.waterAnim.circle(pos.sx + flow * 0.4, pos.sy + flow * 0.2, 1.3)
       this.waterAnim.fill({ color: 0xd8fff8, alpha: 0.45 })
     }
     for (let i = 0; i < Math.min(12, coast.length); i++) {
       const tile = coast[i]
-      const pos = isoToScreen(tile.x, tile.y, 0)
+      const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
       const drift = Math.sin(t * 1.1 + i) * 10
       this.waterAnim.moveTo(pos.sx - 14 + drift, pos.sy + 18)
       this.waterAnim.lineTo(pos.sx + 10 + drift, pos.sy + 21)
@@ -1410,7 +1481,7 @@ export class GameRenderer {
     this.marineLife.forEach((life, i) => {
       life.clear()
       const tile = this.coastTiles[(i * 11) % this.coastTiles.length]
-      const pos = isoToScreen(tile.x, tile.y, 0)
+      const pos = isoToScreen(tile.x, tile.y, this.tileElevation(tile.x, tile.y))
       if (i % 3 === 0) {
         const swim = Math.sin(t * 0.7 + i) * 18
         life.ellipse(pos.sx + 22 + swim, pos.sy + 16, 7, 2.4)
