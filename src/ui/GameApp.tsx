@@ -17,6 +17,8 @@ import {
   type BuildingKind,
   type CrisisChoice,
   type OverlayMode,
+  type EventResponse,
+  type PoiRegime,
   type Priority,
   type SimState,
   type Speed,
@@ -94,7 +96,10 @@ function surveyToastText(detail: string | undefined, t: (key: MessageKey, vars?:
     if (kind === 'gold' || kind === 'coal' || kind === 'iron' || kind === 'oil' || kind === 'timber') {
       return t('survey.deposit', { name: t(`deposit.${kind}` as MessageKey), x, y })
     }
-    return t('survey.site', { name: t(`site.${kind}` as MessageKey), x, y })
+    const featureKey = `feature.${kind}` as MessageKey
+    const siteKey = `site.${kind}` as MessageKey
+    const name = kind === 'sanctuary' || kind === 'orchids' || kind === 'ruins' || kind === 'rich_deposit' ? t(siteKey) : t(featureKey)
+    return t('survey.site', { name, x, y })
   })
   return parts.join(' · ')
 }
@@ -102,6 +107,7 @@ function surveyToastText(detail: string | undefined, t: (key: MessageKey, vars?:
 function discoveredSites(state: SimState): { x: number; y: number; labelKey: MessageKey }[] {
   const out: { x: number; y: number; labelKey: MessageKey }[] = []
   for (const tile of state.tiles) {
+    if (!tile.explored) continue
     if (tile.discovered && tile.hiddenSite) out.push({ x: tile.x, y: tile.y, labelKey: `site.${tile.hiddenSite}` as MessageKey })
     else if (tile.discovered && tile.feature) out.push({ x: tile.x, y: tile.y, labelKey: `feature.${tile.feature}` as MessageKey })
     else if (tile.surveyed && tile.deposit && tile.deposit !== 'timber' && tile.depositAmount > 0) {
@@ -543,6 +549,20 @@ export function GameApp() {
     else toast(result.reason as MessageKey)
     uiRef.current.selectedTile = { x, y }
     pushHud({ pendingAction: null, selectedTile: { x, y } })
+  }
+
+  const respondEvent = (action: EventResponse) => {
+    const result = simRef.current.respondToEvent(action)
+    if (!result.ok) toast(result.reason as MessageKey)
+    else audioRef.current.play('trust')
+    pushHud()
+  }
+
+  const choosePoi = (x: number, y: number, regime: PoiRegime) => {
+    const result = simRef.current.setPoiRegime(x, y, regime)
+    if (!result.ok) toast(result.reason as MessageKey)
+    else audioRef.current.play('dispatch')
+    pushHud()
   }
 
   useEffect(() => {
@@ -1030,7 +1050,21 @@ export function GameApp() {
         <div className="hud-center">
           <div className="center-stack">
             {hud.toast && <div className="toast glass">{hud.toast}</div>}
-            {latestAlert && latestAlert.kind !== 'survey' && dismissedAlertId !== latestAlert.id && (
+            {hud.sim.islandEvent && (
+              <div className="event-banner glass">
+                <strong>{t(`event.${hud.sim.islandEvent.kind}` as MessageKey)}</strong>
+                <p>{t(`event.${hud.sim.islandEvent.kind}.body` as MessageKey)}</p>
+                <p className="muted">{t('event.window', { n: hud.sim.islandEvent.cyclesLeft })}</p>
+                <div className="event-actions">
+                  <button onClick={() => respondEvent('engineer')}>{t('event.send_engineer')}</button>
+                  <button onClick={() => respondEvent('diplomat')}>{t('event.send_diplomat')}</button>
+                  <button onClick={() => respondEvent('scout')}>{t('event.send_scout')}</button>
+                  <button onClick={() => respondEvent('budget')}>{t('event.budget')}</button>
+                  <button onClick={() => rendererRef.current?.focusTile(hud.sim.islandEvent!.x, hud.sim.islandEvent!.y)}>{t('event.jump')}</button>
+                </div>
+              </div>
+            )}
+            {latestAlert && latestAlert.kind !== 'survey' && latestAlert.kind !== 'island_event' && dismissedAlertId !== latestAlert.id && (
               <div className="alert-card glass">
                 {t(`alert.${latestAlert.kind}` as MessageKey)}
               </div>
@@ -1265,18 +1299,51 @@ export function GameApp() {
                       <h3>{t('panel.tile')}</h3>
                       {selectedTile && (
                         <div className="inspect">
+                          {!selectedTile.explored ? (
+                            <p className="muted">{t('tile.fogged')}</p>
+                          ) : (
+                          <>
                           <p>{t(`tile.${selectedTile.kind}` as MessageKey)}</p>
                           {isReforestEligible(selectedTile) && (
                             <button className="reforest-btn" onClick={() => dispatchReforest(selectedTile.x, selectedTile.y)}>{t('task.reforest')}</button>
                           )}
-                          {selectedTile.feature && (
-                            <div className="feature-card">
-                              <strong>{selectedTile.discovered || selectedTile.feature === 'reef' || selectedTile.feature === 'turtle' || selectedTile.feature === 'fishery' ? t(`feature.${selectedTile.feature}` as MessageKey) : t('tile.hidden')}</strong>
+                          {selectedTile.feature && selectedTile.discovered && (
+                            <div className="feature-card poi-card">
+                              <strong>{t(`feature.${selectedTile.feature}` as MessageKey)}</strong>
                               <p>{t(`feature.${selectedTile.feature}.role` as MessageKey)}</p>
                               <p>{t('feature.status')}: {Math.round(selectedTile.featureHealth)}</p>
                               <p className="muted">{t(`feature.${selectedTile.feature}.effect` as MessageKey)}</p>
+                              {(() => {
+                                const poi = hud.sim.pois.find((item) => item.x === selectedTile.x && item.y === selectedTile.y)
+                                const effects = simRef.current.poiEffects(selectedTile.x, selectedTile.y)
+                                if (!poi) return null
+                                return (
+                                  <>
+                                    <p>{t('poi.phase')}: {t(`poi.${poi.phase}` as MessageKey)}</p>
+                                    <p>{t('poi.pressure')}: {Math.round(poi.pressure)}</p>
+                                    <div className="bar pressure"><span style={{ width: `${Math.round(poi.pressure)}%` }} /></div>
+                                    {poi.pressure >= 80 ? <p className="warn">{t('poi.crisis')}</p> : poi.pressure >= 50 ? <p className="warn">{t('poi.stress')}</p> : null}
+                                    {effects && poi.phase !== 'hidden' && poi.phase !== 'discovered' && (
+                                      <p className="muted">{t('poi.cycle', { emu: effects.income, bio: effects.bio, zad: effects.happiness })}</p>
+                                    )}
+                                    {poi.phase !== 'degraded' && (
+                                      <div className="poi-actions">
+                                        {(['sanctuary', 'eco_tourism', 'exploitation'] as PoiRegime[]).map((regime) => (
+                                          <button key={regime} className={poi.phase === regime ? 'on' : ''} onClick={() => choosePoi(selectedTile.x, selectedTile.y, regime)}>
+                                            {t(`poi.${regime}` as MessageKey)}
+                                            <small>{t('poi.setup', { n: regime === 'sanctuary' ? 24 : regime === 'eco_tourism' ? 48 : 36 })}</small>
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {poi.phase === 'degraded' && (
+                                      <button onClick={() => { const result = simRef.current.restorePoi(selectedTile.x, selectedTile.y); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('dispatch'); pushHud() }}>{t('poi.restore')}</button>
+                                    )}
+                                  </>
+                                )
+                              })()}
                               {selectedTile.feature === 'bat_cave' && selectedTile.featureHealth < 50 && <p className="warn">{t('feature.bat_cave.warn')}</p>}
-                              {selectedTile.feature === 'reef' && selectedTile.featureHealth < 55 && <p className="warn">{t('feature.reef.warn')}</p>}
+                              {selectedTile.feature === 'coral_reef' && selectedTile.featureHealth < 55 && <p className="warn">{t('feature.coral_reef.warn')}</p>}
                             </div>
                           )}
                           <p>{t('tile.health')}: {Math.round(selectedTile.forestHealth)}</p>
@@ -1289,7 +1356,9 @@ export function GameApp() {
                             </p>
                           )}
                           {selectedTile.discovered && selectedTile.hiddenSite && <p>{t(`site.${selectedTile.hiddenSite}` as MessageKey)}</p>}
-                          {selectedAgent?.role === 'scout' && (hud.overlay === 'survey' || hud.tool === 'explore') && selectedTile && (
+                          </>
+                          )}
+                          {selectedTile.explored && selectedAgent?.role === 'scout' && (hud.overlay === 'survey' || hud.tool === 'explore') && selectedTile && (
                             <p className="muted">{t('task.survey.reward', { bio: simRef.current.surveyPreview(selectedTile.x, selectedTile.y).biodiversity })}</p>
                           )}
                           {selectedConstruction && selectedConstruction.task.buildingKind && (

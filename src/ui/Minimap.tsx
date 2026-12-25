@@ -47,7 +47,7 @@ export function Minimap({ state, view, label, collapsed, onToggle, onJump }: Min
 
     for (const tile of state.tiles) {
       const p = project(tile.x, tile.y)
-      ctx.fillStyle = minimapColor(tile.kind)
+      ctx.fillStyle = tile.explored ? minimapColor(tile.kind) : '#243832'
       ctx.fillRect(p.x - 1.6, p.y - 1.1, 3.4, 2.3)
     }
     for (const building of state.buildings) {
