@@ -852,7 +852,7 @@ export function GameApp() {
             return (
               <button
                 key={agent.id}
-                className={`agent-chip ${agent.role} ${selected ? 'on' : ''}`}
+                className={`agent-chip ${agent.role} ${mood} ${selected ? 'on' : ''}`}
                 title={`${agent.name} — ${agentStatusText(agent)}. ${t('hud.agentHint')}`}
                 onClick={() => {
                   if (selected) deselectAgent()

@@ -112,6 +112,7 @@ export class GameRenderer {
   private onTile: ((x: number, y: number) => void) | null = null
   private onHover: ((x: number, y: number) => void) | null = null
   private onCancel: (() => void) | null = null
+  private hoveredAgentId: string | null = null
   private time = 0
   private lastBuildingKey = ''
   private lastSortKey = ''
@@ -370,6 +371,7 @@ export class GameRenderer {
       const py = e.clientY - rect.top
       const tile = this.pickTile(px, py)
       if (tile) this.onHover?.(tile.x, tile.y)
+      this.hoveredAgentId = this.pickAgent(px, py)
       if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (this.pointers.size >= 2) {
         const dist = this.pointerDistance()
@@ -404,6 +406,9 @@ export class GameRenderer {
     }) as EventListener
     listen('pointerup', endPointer)
     listen('pointercancel', endPointer)
+    listen('pointerleave', () => {
+      this.hoveredAgentId = null
+    })
     listen(
       'wheel',
       ((e: WheelEvent) => {
@@ -441,6 +446,81 @@ export class GameRenderer {
     if (best) return { x: best.x, y: best.y }
     if (guessX < 0 || guessY < 0 || guessX >= this.mapW || guessY >= this.mapH) return null
     return { x: guessX, y: guessY }
+  }
+
+  private pickAgent(px: number, py: number): string | null {
+    const wx = (px - this.camera.x) / this.camera.zoom
+    const wy = (py - this.camera.y) / this.camera.zoom
+    const pinMix = clamp01((0.64 - this.camera.zoom) / 0.16)
+    const pinWorld = 34 / Math.max(0.16, this.camera.zoom)
+    let best: { id: string; dist: number } | null = null
+    for (const [id, visual] of this.agentVisuals) {
+      const x = pinMix > 0.45 ? visual.pin.position.x : visual.body.position.x
+      const y = pinMix > 0.45 ? visual.pin.position.y : visual.body.position.y - 12
+      const radius = pinMix > 0.45 ? pinWorld * 0.72 : 24
+      const dist = Math.hypot(wx - x, wy - y)
+      if (dist <= radius && (!best || dist < best.dist)) best = { id, dist }
+    }
+    return best?.id ?? null
+  }
+
+  private strokeEllipse(
+    gfx: Graphics,
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    width: number,
+    color: number,
+    alpha: number,
+  ): void {
+    gfx.beginPath()
+    gfx.ellipse(x, y, rx, ry)
+    gfx.stroke({ width, color, alpha })
+  }
+
+  private fillEllipse(gfx: Graphics, x: number, y: number, rx: number, ry: number, color: number, alpha: number): void {
+    gfx.beginPath()
+    gfx.ellipse(x, y, rx, ry)
+    gfx.fill({ color, alpha })
+  }
+
+  private drawReticleTicks(
+    gfx: Graphics,
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    color: number,
+    alpha: number,
+    width: number,
+  ): void {
+    const reach = 5.5
+    gfx.beginPath()
+    gfx.moveTo(x, y - ry - 1)
+    gfx.lineTo(x, y - ry - 1 - reach)
+    gfx.moveTo(x, y + ry + 1)
+    gfx.lineTo(x, y + ry + 1 + reach)
+    gfx.moveTo(x - rx - 1, y)
+    gfx.lineTo(x - rx - 1 - reach, y)
+    gfx.moveTo(x + rx + 1, y)
+    gfx.lineTo(x + rx + 1 + reach, y)
+    gfx.stroke({ width, color, alpha })
+  }
+
+  private drawSelectReticle(gfx: Graphics, x: number, y: number, rx: number, ry: number, pulse: number): void {
+    this.fillEllipse(gfx, x, y, rx + 5, ry + 2.4, 0xe0b15a, 0.1 + pulse * 0.08)
+    this.strokeEllipse(gfx, x, y, rx + 2.4, ry + 1.2, 3.4, 0x102018, 0.62)
+    this.strokeEllipse(gfx, x, y, rx + 1.2, ry + 0.6, 4.2, 0xe8b45a, 0.2 + pulse * 0.16)
+    this.strokeEllipse(gfx, x, y, rx, ry, 2.15, 0xf6de8a, 0.96)
+    this.drawReticleTicks(gfx, x, y, rx, ry, 0x102018, 0.7, 2.6)
+    this.drawReticleTicks(gfx, x, y, rx, ry, 0xf6de8a, 0.95, 1.5)
+  }
+
+  private drawHoverReticle(gfx: Graphics, x: number, y: number, rx: number, ry: number): void {
+    this.strokeEllipse(gfx, x, y, rx + 1.6, ry + 0.8, 2.8, 0x102018, 0.4)
+    this.strokeEllipse(gfx, x, y, rx, ry, 1.7, 0xd8efe8, 0.82)
+    this.strokeEllipse(gfx, x, y, rx - 1.4, ry - 0.6, 1.2, 0x7fd4c4, 0.55)
   }
 
   private syncGround(state: SimState): void {
@@ -657,21 +737,24 @@ export class GameRenderer {
       visual.progress.beginPath()
       visual.rim.beginPath()
       const working = !agent.moving && agent.progressMax > 0
+      const hovered = this.hoveredAgentId === agent.id
       if (working) {
-        const pulse = 0.28 + Math.sin(this.time * 4.2 + agent.x) * 0.12
-        visual.halo.ellipse(pos.sx, pos.sy + 1, 18, 8)
-        visual.halo.fill({ color: 0x7fd4c4, alpha: pulse * (1 - pinMix * 0.4) })
-        visual.halo.ellipse(pos.sx, pos.sy + 1, 22, 10)
-        visual.halo.stroke({ width: 1.6, color: 0xe8d48a, alpha: 0.55 + pulse })
+        const pulse = 0.22 + Math.sin(this.time * 4.2 + agent.x) * 0.1
+        this.fillEllipse(visual.halo, pos.sx, pos.sy + 2.4, 15, 6.4, 0x3ec6c0, pulse * (1 - pinMix * 0.4))
+        this.strokeEllipse(visual.halo, pos.sx, pos.sy + 2.4, 17.5, 7.4, 1.35, 0x7fd4c4, 0.72)
       }
       visual.halo.zIndex = selected ? 35999 + pos.sy : pos.sy + 0.55
       visual.halo.alpha = 1 - pinMix * 0.35
 
+      const groundRx = pinMix > 0.5 ? 16 : 21
+      const groundRy = pinMix > 0.5 ? 7.6 : 9.2
       if (selected) {
-        visual.ring.ellipse(pos.sx, pos.sy + 1, pinMix > 0.5 ? 16 : 20, pinMix > 0.5 ? 8 : 9)
-        visual.ring.stroke({ width: 2.2, color: 0xf0d27a, alpha: 0.95 })
+        const pulse = 0.5 + Math.sin(this.time * 2.7 + agent.x) * 0.5
+        this.drawSelectReticle(visual.ring, pos.sx, pos.sy + 1.2, groundRx, groundRy, pulse)
+      } else if (hovered) {
+        this.drawHoverReticle(visual.ring, pos.sx, pos.sy + 1.2, groundRx - 1.2, groundRy - 0.5)
       }
-      visual.ring.zIndex = selected ? 36001 + pos.sy : pos.sy + 0.86
+      visual.ring.zIndex = selected || hovered ? 36001 + pos.sy : pos.sy + 0.86
       if (agent.progressMax > 0 && pinMix < 0.85) {
         const pct = agent.moving ? 0.35 : agent.progress / Math.max(1, agent.progressMax)
         const py = pos.sy - (visual.painted ? 38 : 28)
@@ -698,13 +781,28 @@ export class GameRenderer {
       if (pinMix > 0.04) {
         const mood = agentMood(agent)
         const rim = mood === 'moving' ? 0x3ec6c0 : mood === 'working' ? 0xe0b15a : 0x8fbf62
+        visual.rim.beginPath()
         visual.rim.circle(pinX, pinY, pinWorld * 0.54)
         visual.rim.fill({ color: 0x102018, alpha: 0.42 * pinMix })
+        visual.rim.beginPath()
         visual.rim.circle(pinX, pinY, pinWorld * 0.52)
         visual.rim.stroke({ width: Math.max(2.2, 3.1 / this.camera.zoom), color: rim, alpha: pinMix })
-        if (ui.selectedAgentId === agent.id) {
+        if (selected) {
+          const pulse = 0.5 + Math.sin(this.time * 2.7 + agent.x) * 0.5
+          visual.rim.beginPath()
+          visual.rim.circle(pinX, pinY, pinWorld * 0.7)
+          visual.rim.stroke({ width: Math.max(2.4, 3.4 / this.camera.zoom), color: 0x102018, alpha: 0.7 * pinMix })
+          visual.rim.beginPath()
           visual.rim.circle(pinX, pinY, pinWorld * 0.64)
-          visual.rim.stroke({ width: Math.max(2.2, 3.2 / this.camera.zoom), color: 0xf0d27a, alpha: pinMix })
+          visual.rim.stroke({
+            width: Math.max(2.2, 3.2 / this.camera.zoom),
+            color: 0xf6de8a,
+            alpha: (0.82 + pulse * 0.16) * pinMix,
+          })
+        } else if (hovered) {
+          visual.rim.beginPath()
+          visual.rim.circle(pinX, pinY, pinWorld * 0.62)
+          visual.rim.stroke({ width: Math.max(1.8, 2.6 / this.camera.zoom), color: 0xd8efe8, alpha: 0.9 * pinMix })
         }
       }
       visual.rim.zIndex = pinMix > 0.04 ? 40001 + pos.sy : pos.sy + 1.2

@@ -6,6 +6,9 @@
   --muted: #c5d2bc;
   --gold: #e0b15a;
   --leaf: #8fbf62;
+  --radius-panel: 6px;
+  --radius-modal: 8px;
+  --radius-control: 4px;
   font-family: "Trebuchet MS", "Segoe UI", sans-serif;
 }
 
@@ -117,7 +120,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 4px 8px;
   cursor: pointer;
 }
@@ -129,6 +132,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .glass {
   background: var(--glass);
   border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
   backdrop-filter: blur(10px);
 }
@@ -138,7 +142,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   min-height: 64px;
   height: 64px;
   max-height: 64px;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -169,7 +173,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 
 .pill {
   display: flex; align-items: center; gap: 3px;
-  padding: 4px 5px; border-radius: 14px;
+  padding: 4px 5px; border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.05);
   min-width: 0;
   min-height: 40px;
@@ -197,13 +201,25 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .agent-row { flex: 0 0 auto; }
 .agent-chip {
   display: flex; align-items: center; gap: 5px;
-  border: 1px solid transparent; background: rgba(255,255,255,0.04);
-  color: var(--text); border-radius: 14px; padding: 2px; cursor: pointer;
+  border: 1px solid transparent; background: transparent;
+  color: var(--text); border-radius: var(--radius-control); padding: 3px; cursor: pointer;
+  box-shadow: none;
 }
 .top-bar .agent-copy { display: none; }
 .top-bar .portrait { width: 36px; height: 36px; }
-.agent-chip.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(224, 177, 90, 0.85); }
-.agent-chip.on .portrait { box-shadow: 0 0 0 2px #f0d27a; border-radius: 50%; }
+.agent-chip:hover { border-color: transparent; background: transparent; }
+.agent-chip:hover .portrait { box-shadow: 0 0 0 2px rgba(216, 239, 232, 0.92); }
+.agent-chip.on,
+.agent-chip.on:hover {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.agent-chip.on .portrait,
+.agent-chip.on:hover .portrait {
+  box-shadow: 0 0 0 2px #f0d27a, 0 0 7px rgba(240, 210, 122, 0.38);
+  border-radius: 50%;
+}
 .portrait {
   position: relative;
   width: 40px;
@@ -245,7 +261,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 6px 8px;
   cursor: pointer;
 }
@@ -262,7 +278,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   z-index: 5;
   max-height: 100%;
   overflow-y: auto;
@@ -283,7 +299,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   gap: 6px;
   align-items: stretch;
   padding: 8px;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   z-index: 7;
   overflow-x: auto;
   overflow-y: auto;
@@ -309,7 +325,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .mission-card, .side-card, .alert-card, .action-card, .popover, .toast, .boot-card, .inspector-card {
   position: relative;
   z-index: 6;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   padding: 12px 14px;
 }
 
@@ -323,7 +339,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 4px 8px;
   cursor: pointer;
 }
@@ -335,7 +351,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   position: relative;
   width: 100%;
   z-index: 6;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   padding: 12px 14px;
 }
 .guide-card ol { margin: 0; padding-left: 18px; }
@@ -386,7 +402,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   width: 100%;
   max-height: min(320px, 100%);
   overflow: auto;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   padding: 12px 14px;
 }
 .survey-card h3 { margin: 0 0 6px; font-size: 15px; }
@@ -401,13 +417,13 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 4px 8px;
   cursor: pointer;
 }
 .build-progress-line { color: var(--gold); font-size: 13px; }
 .muted { color: var(--muted); }
-.bar { height: 7px; background: rgba(255,255,255,0.08); border-radius: 99px; overflow: hidden; margin: 6px 0; }
+.bar { height: 7px; background: rgba(255,255,255,0.08); border-radius: 3px; overflow: hidden; margin: 6px 0; }
 .bar span { display: block; height: 100%; background: linear-gradient(90deg, #7dbe62, #e0b15a); }
 
 .alert-card {
@@ -435,7 +451,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   width: min(720px, 92vw);
   max-height: 86vh;
   overflow: auto;
-  border-radius: 20px;
+  border-radius: var(--radius-modal);
   padding: 22px 24px 24px;
   background: rgba(8, 28, 26, 0.94);
   color: var(--text);
@@ -458,7 +474,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   padding: 10px 12px;
   cursor: pointer;
   min-height: 44px;
@@ -470,6 +486,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 }
 .modal-card {
   width: min(460px, 100%);
+  border-radius: var(--radius-modal);
   background: rgba(8, 20, 16, 0.94);
   color: var(--text);
 }
@@ -481,7 +498,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .briefing-modal { background: rgba(4, 16, 18, 0.42); }
 .briefing-card {
   width: min(520px, 100%);
-  border-radius: 22px;
+  border-radius: var(--radius-modal);
   padding: 22px 24px;
   background: rgba(8, 32, 34, 0.82);
   border: 1px solid rgba(180, 220, 200, 0.22);
@@ -498,7 +515,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   padding: 8px 12px;
   cursor: pointer;
 }
@@ -509,19 +526,19 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   grid-row: 2;
   justify-self: start;
   z-index: 6;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   padding: 8px;
   width: 164px;
 }
 .minimap.collapsed { width: auto; padding: 6px; }
-.minimap canvas { display: block; width: 148px; height: 148px; border-radius: 10px; cursor: pointer; margin-top: 6px; }
+.minimap canvas { display: block; width: 148px; height: 148px; border-radius: 4px; cursor: pointer; margin-top: 6px; }
 .minimap-toggle {
   width: 100%;
   min-height: 36px;
   background: rgba(8, 36, 38, 0.72);
   color: #e7efe0;
   border: 1px solid rgba(140, 196, 184, 0.28);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   backdrop-filter: blur(10px);
   cursor: pointer;
 }
@@ -532,7 +549,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .stat-pop, .hq-panel {
   position: relative;
   z-index: 9;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   padding: 12px 14px;
   width: min(320px, 100%);
 }
@@ -549,7 +566,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .hq-badge {
   display: inline-block;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: rgba(224, 177, 90, 0.16);
   color: #f0d9a4;
   font-size: 11px;
@@ -570,7 +587,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .hq-status {
   display: inline-block;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.08);
   color: var(--muted);
   font-size: 11px;
