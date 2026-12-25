@@ -3,7 +3,7 @@ import { CYCLE_TICKS, LABOR_POP, MAX_STAFF } from './constants.ts'
 import { terrainChunkGrid } from './chunks.ts'
 import { findPath } from './pathfinding.ts'
 import { deserializeState, serializeState } from './save.ts'
-import { Simulation } from './simulation.ts'
+import { isReforestEligible, Simulation } from './simulation.ts'
 import type { BuildingKind, Tile } from './types.ts'
 
 function runTicks(sim: Simulation, n: number): void {
@@ -466,7 +466,7 @@ describe('sim-core', () => {
     const migrated = deserializeState(JSON.stringify(raw))
     expect(migrated.width).toBe(28)
     expect(migrated.tiles).toHaveLength(28 * 28)
-    expect(migrated.version).toBe(3)
+    expect(migrated.version).toBe(4)
     expect(migrated.village.population).toBeGreaterThan(0)
     expect(migrated.agents[0].name).toBeTruthy()
     expect(migrated.tiles.every((tile) => tile.explored)).toBe(true)
@@ -475,10 +475,83 @@ describe('sim-core', () => {
     const raw2 = JSON.parse(serializeState(v2)) as { version: number }
     raw2.version = 2
     const migrated2 = deserializeState(JSON.stringify(raw2))
-    expect(migrated2.version).toBe(3)
+    expect(migrated2.version).toBe(4)
     expect(migrated2.width).toBe(48)
 
     expect(() => deserializeState(JSON.stringify({ version: 1, tiles: [{ x: 0 }], agents: [], buildings: [] }))).toThrow()
+    expect(migrated.tiles.some((tile) => tile.feature === 'waterfall' || tile.feature === 'reef')).toBe(true)
+  })
+
+  it('places waterfalls, bat caves, reefs, turtle sites, and fisheries', () => {
+    const sim = new Simulation(1995)
+    const tiles = sim.getState().tiles
+    expect(tiles.some((tile) => tile.feature === 'waterfall')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'bat_cave')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'reef' && tile.kind === 'ocean')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'turtle' && tile.kind === 'sand')).toBe(true)
+    expect(tiles.some((tile) => tile.feature === 'fishery' && tile.kind === 'ocean')).toBe(true)
+    const before = sim.getState().biodiversity
+    const fall = tiles.find((tile) => tile.feature === 'waterfall')!
+    const scout = sim.getState().agents.find((agent) => agent.role === 'scout')!
+    const bank = sim.getState().tiles.find((tile) =>
+      tile.kind !== 'ocean' &&
+      tile.kind !== 'river' &&
+      tile.kind !== 'sand' &&
+      Math.max(Math.abs(tile.x - fall.x), Math.abs(tile.y - fall.y)) <= 1,
+    )
+    expect(bank).toBeTruthy()
+    const survey = sim.dispatch({ agentId: scout.id, kind: 'survey', x: bank!.x, y: bank!.y })
+    if (!survey.ok) expect(sim.dispatch({ agentId: scout.id, kind: 'explore', x: bank!.x, y: bank!.y }).ok).toBe(true)
+    else expect(survey.ok).toBe(true)
+    finishAgent(sim, scout.id)
+    expect(sim.getState().tiles.find((tile) => tile.x === fall.x && tile.y === fall.y)?.discovered).toBe(true)
+    expect(sim.getState().discoveries).toContain('waterfall')
+    expect(sim.getState().biodiversity).toBeGreaterThanOrEqual(before)
+  })
+
+  it('threatens a bat colony when a mine sits nearby', () => {
+    const sim = new Simulation(1995)
+    const cave = sim.getState().tiles.find((tile) => tile.feature === 'bat_cave')!
+    const health = cave.featureHealth
+    sim.getState().buildings.push({
+      id: 'coal-test',
+      kind: 'coal_mine',
+      x: cave.x,
+      y: cave.y,
+      level: 1,
+      priority: 'normal',
+      active: true,
+      stalled: false,
+      stallReason: null,
+      mode: 'internal',
+      villageStyle: null,
+    })
+    sim.setSpeed(1)
+    for (let i = 0; i < 40; i++) sim.tick()
+    const after = sim.getState().tiles.find((tile) => tile.x === cave.x && tile.y === cave.y)!
+    expect(after.featureHealth).toBeLessThan(health)
+  })
+
+  it('marks clearings and grass as reforest-eligible and skips beaches', () => {
+    const sim = new Simulation(1995)
+    const clearing = sim.getState().tiles.find((tile) => tile.kind === 'clearing')!
+    const grass = sim.getState().tiles.find((tile) => tile.kind === 'grass')!
+    const sand = sim.getState().tiles.find((tile) => tile.kind === 'sand')!
+    expect(isReforestEligible(clearing)).toBe(true)
+    expect(isReforestEligible(grass)).toBe(true)
+    expect(isReforestEligible(sand)).toBe(false)
+    const scout = sim.getState().agents.find((agent) => agent.role === 'scout')!
+    const actions = sim.getEligibleTiles(scout.id).find((tile) => tile.x === clearing.x && tile.y === clearing.y)
+    expect(actions?.actions).toContain('reforest')
+  })
+
+  it('ignores a duplicate task for the same agent, kind, and tile', () => {
+    const sim = new Simulation(1995)
+    const scout = sim.getState().agents.find((agent) => agent.role === 'scout')!
+    const jungle = sim.getState().tiles.find((tile) => tile.kind === 'jungle')!
+    expect(sim.dispatch({ agentId: scout.id, kind: 'explore', x: jungle.x, y: jungle.y }).ok).toBe(true)
+    expect(sim.dispatch({ agentId: scout.id, kind: 'explore', x: jungle.x, y: jungle.y }).ok).toBe(true)
+    expect(sim.getState().agents.find((agent) => agent.id === scout.id)?.tasks).toHaveLength(1)
   })
 })
 

@@ -1,4 +1,5 @@
-import { LEGACY_SAVE_VERSION, PREVIOUS_SAVE_VERSION, SAVE_VERSION, START } from './constants.ts'
+import { LEGACY_SAVE_VERSION, SAVE_VERSION, START } from './constants.ts'
+import { placeLandmarks } from './mapgen.ts'
 import { startingRoster, wageFor } from './roster.ts'
 import type { Agent, AgentRole, Biome, Building, SimState, Tile, VillageStyle } from './types.ts'
 
@@ -11,10 +12,7 @@ export function serializeState(state: SimState): string {
 export function deserializeState(raw: string): SimState {
   const parsed = JSON.parse(raw) as SimState
   const version = parsed?.version
-  if (
-    !parsed ||
-    (version !== SAVE_VERSION && version !== PREVIOUS_SAVE_VERSION && version !== LEGACY_SAVE_VERSION)
-  ) {
+  if (!parsed || typeof version !== 'number' || version < LEGACY_SAVE_VERSION || version > SAVE_VERSION) {
     throw new Error('save.bad_version')
   }
   if (!Array.isArray(parsed.tiles) || !Array.isArray(parsed.agents) || !Array.isArray(parsed.buildings)) {
@@ -41,6 +39,10 @@ export function migrateState(state: SimState): SimState {
       throw new Error('save.bad_map')
     }
     migrateTile(tile)
+  }
+  if (!state.tiles.some((tile) => tile.feature)) {
+    const villages = state.buildings.filter((building) => building.kind === 'village').map((building) => ({ x: building.x, y: building.y }))
+    placeLandmarks(state.tiles, state.seed ?? 1995, villages)
   }
   for (const building of state.buildings) migrateBuilding(building)
   for (const agent of state.agents) migrateAgent(agent)
@@ -109,6 +111,8 @@ function migrateTile(tile: Tile): void {
   tile.surveyed = tile.surveyed ?? false
   tile.hiddenSite = tile.hiddenSite ?? null
   tile.discovered = Boolean(tile.discovered)
+  tile.feature = tile.feature ?? null
+  tile.featureHealth = tile.featureHealth ?? (tile.feature ? 80 : 0)
 }
 
 function migrateBuilding(building: Building): void {

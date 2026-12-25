@@ -125,9 +125,12 @@ export class Simulation {
   dispatch(req: DispatchRequest): CommandResult {
     const agent = this.state.agents.find((a) => a.id === req.agentId)
     if (!agent) return { ok: false, reason: 'err.no_agent' }
-    if (agent.tasks.length >= MAX_QUEUE) return { ok: false, reason: 'err.queue_full' }
     const tile = tileAt(this.state.tiles, req.x, req.y)
     if (!tile) return { ok: false, reason: 'err.bad_tile' }
+    if (agent.tasks.some((task) => task.kind === req.kind && task.x === req.x && task.y === req.y && task.buildingKind === req.buildingKind)) {
+      return { ok: true }
+    }
+    if (agent.tasks.length >= MAX_QUEUE) return { ok: false, reason: 'err.queue_full' }
     const check = this.validateTask(agent, req, tile)
     if (!check.ok) return check
     if (req.kind === 'build' && req.buildingKind) {
@@ -547,7 +550,7 @@ export class Simulation {
 
   private flowResources(): void {
     const village = this.state.village
-    const foodGain = 5 + village.training * 3 + this.villages().length * 2
+    const foodGain = 5 + village.training * 3 + this.villages().length * 2 + this.fisheryFoodBonus()
     village.food = clamp(village.food + foodGain + Math.round(village.efficiency / 25), 0, 180)
     village.foodNeed = 5 + this.state.buildings.filter((b) => b.kind === 'eco_lodge' && b.active).length * 2
 
@@ -615,6 +618,7 @@ export class Simulation {
         if (tile.pollution < 10) tile.biodiversity = clamp(tile.biodiversity + 0.15, 0, 100)
       }
     }
+    this.updateLandmarks()
   }
 
   private harvest(groves: Tile[], amount: number): void {
@@ -698,7 +702,8 @@ export class Simulation {
       n++
     }
     this.state.forestHealth = n ? Math.round(health / n) : 0
-    this.state.biodiversity = n ? Math.round(bio / n) : 0
+    const landmark = this.landmarkBiodiversity()
+    this.state.biodiversity = n ? clamp(Math.round(bio / n + landmark), 0, 100) : 0
   }
 
   private checkMission(): void {
@@ -743,13 +748,13 @@ export class Simulation {
     const building = buildings.get(`${tile.x},${tile.y}`)
     const actions: TaskKind[] = []
     if (this.canScout(agent)) {
-      if (tile.kind === 'jungle' || (tile.hiddenSite && !tile.discovered) || tile.kind === 'clearing') {
+      if (tile.kind === 'jungle' || (tile.hiddenSite && !tile.discovered) || (tile.feature && !tile.discovered) || tile.kind === 'clearing') {
         actions.push('explore')
       }
-      if (tile.kind === 'forest' || tile.kind === 'jungle' || tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'rock') {
+      if (tile.kind === 'forest' || tile.kind === 'jungle' || tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'rock' || (tile.feature && !tile.discovered)) {
         actions.push('survey')
       }
-      if (tile.kind === 'clearing' || tile.kind === 'grass' || tile.forestHealth < 50) {
+      if (isReforestEligible(tile)) {
         actions.push('reforest')
       }
     }
@@ -918,6 +923,9 @@ export class Simulation {
       if (tile.hiddenSite && !tile.discovered && chebyshev(tile, { x, y }) <= 1) {
         sites.push(`${tile.hiddenSite}:${tile.x},${tile.y}`)
       }
+      if (tile.feature && !tile.discovered && chebyshev(tile, { x, y }) <= 1) {
+        sites.push(`${tile.feature}:${tile.x},${tile.y}`)
+      }
     }
     if (deposits.length === 0 && sites.length === 0) return `empty:${x},${y}`
     return [...sites, ...deposits].join('|')
@@ -930,6 +938,7 @@ export class Simulation {
       if (chebyshev(tile, { x, y }) > 2) continue
       if (tile.deposit && !tile.surveyed) deposits++
       if (tile.hiddenSite && !tile.discovered) discoveries++
+      if (tile.feature && !tile.discovered) discoveries++
     }
     return { deposits, discoveries, biodiversity: 6 }
   }
@@ -1056,6 +1065,7 @@ export class Simulation {
     for (const tile of this.state.tiles) {
       if (chebyshev(tile, { x, y }) > radius) continue
       if (tile.hiddenSite && !tile.discovered) this.discoverSite(tile)
+      if (tile.feature && !tile.discovered) this.discoverFeature(tile)
     }
   }
 
@@ -1081,6 +1091,82 @@ export class Simulation {
       tile.depositAmount = Math.max(tile.depositAmount, 36)
       tile.surveyed = true
     }
+  }
+
+  private discoverFeature(tile: Tile): void {
+    if (!tile.feature || tile.discovered) return
+    tile.discovered = true
+    tile.surveyed = true
+    this.state.discoveries.push(tile.feature)
+    this.pushAlert('discovery', tile.x, tile.y)
+    tile.biodiversity = clamp(tile.biodiversity + 8, 0, 100)
+    if (tile.feature === 'waterfall') {
+      this.state.worldOpinion = clamp(this.state.worldOpinion + 3, 0, 100)
+      this.restoreAround(tile.x, tile.y, 2, 2, 6, 2)
+    }
+    if (tile.feature === 'bat_cave') {
+      this.restoreAround(tile.x, tile.y, 2, 1, 8, 1)
+    }
+  }
+
+  private updateLandmarks(): void {
+    const mines = this.state.buildings.filter((building) => building.kind === 'coal_mine' || building.kind === 'gold_mine')
+    for (const tile of this.state.tiles) {
+      if (!tile.feature) continue
+      const nearbyPollution = this.nearbyPollution(tile.x, tile.y, 3)
+      if (tile.feature === 'bat_cave') {
+        const mineNear = mines.some((mine) => chebyshev(mine, tile) <= 4)
+        if (mineNear || nearbyPollution > 16) tile.featureHealth = clamp(tile.featureHealth - 1.4, 0, 100)
+        else tile.featureHealth = clamp(tile.featureHealth + 0.35, 0, 100)
+        if (tile.featureHealth < 40) tile.biodiversity = clamp(tile.biodiversity - 0.4, 0, 100)
+      } else if (tile.feature === 'reef') {
+        if (nearbyPollution > 12) tile.featureHealth = clamp(tile.featureHealth - 1.1, 0, 100)
+        else tile.featureHealth = clamp(tile.featureHealth + 0.25, 0, 100)
+      } else if (tile.feature === 'turtle' || tile.feature === 'fishery' || tile.feature === 'waterfall') {
+        if (nearbyPollution > 18) tile.featureHealth = clamp(tile.featureHealth - 0.6, 0, 100)
+        else tile.featureHealth = clamp(tile.featureHealth + 0.2, 0, 100)
+      }
+    }
+  }
+
+  private landmarkBiodiversity(): number {
+    let bonus = 0
+    for (const tile of this.state.tiles) {
+      if (!tile.feature) continue
+      const known = tile.discovered || tile.feature === 'reef' || tile.feature === 'turtle' || tile.feature === 'fishery'
+      if (!known) continue
+      const health = tile.featureHealth / 100
+      if (tile.feature === 'waterfall') bonus += 2.2 * health
+      else if (tile.feature === 'bat_cave') bonus += tile.featureHealth < 40 ? -1.6 : 2.4 * health
+      else if (tile.feature === 'reef') bonus += 1.1 * health
+      else if (tile.feature === 'turtle') bonus += 1.3 * health
+      else if (tile.feature === 'fishery') bonus += 0.4 * health
+    }
+    return bonus
+  }
+
+  private fisheryFoodBonus(): number {
+    let bonus = 0
+    const villages = this.villages()
+    const docks = this.state.buildings.filter((building) => building.kind === 'village' || building.kind === 'hq')
+    for (const tile of this.state.tiles) {
+      if (tile.feature !== 'fishery') continue
+      const nearVillage = villages.some((village) => chebyshev(village, tile) <= 6)
+      const nearDock = docks.some((dock) => chebyshev(dock, tile) <= 6)
+      if (nearVillage || nearDock) bonus += tile.featureHealth >= 50 ? 2 : 1
+    }
+    return Math.min(6, bonus)
+  }
+
+  private nearbyPollution(x: number, y: number, radius: number): number {
+    let pollution = 0
+    let n = 0
+    for (const tile of this.state.tiles) {
+      if (chebyshev(tile, { x, y }) > radius) continue
+      pollution += tile.pollution
+      n++
+    }
+    return n ? pollution / n : 0
   }
 
   private runIndustry(stats: SimState['lastCycle']): void {
@@ -1226,6 +1312,11 @@ export class Simulation {
     this.state.nextId += 1
     return `${prefix}-${this.state.nextId}`
   }
+}
+
+export function isReforestEligible(tile: Tile): boolean {
+  if (tile.kind === 'ocean' || tile.kind === 'river' || tile.kind === 'sand') return false
+  return tile.kind === 'clearing' || tile.kind === 'grass' || tile.forestHealth < 50
 }
 
 function createInitialState(seed: number, size: number): SimState {

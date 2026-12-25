@@ -1,6 +1,6 @@
 import { fbm, hash2, mulberry32 } from './rng.ts'
 import { gridHeight, gridWidth, idx, isLand, tileAt } from './pathfinding.ts'
-import type { Biome, Building, DepositKind, HiddenSiteId, Tile, TileKind, VillageStyle } from './types.ts'
+import type { Biome, Building, DepositKind, HiddenSiteId, LandmarkId, Tile, TileKind, VillageStyle } from './types.ts'
 
 export interface GeneratedIsland {
   tiles: Tile[]
@@ -58,6 +58,8 @@ export function generateIsland(seed: number, size = 96): GeneratedIsland {
         depositAmount: 0,
         surveyed: false,
         variant: Math.floor(hash2(x, y, seed) * 6),
+        feature: null,
+        featureHealth: 0,
       })
     }
   }
@@ -82,6 +84,7 @@ export function generateIsland(seed: number, size = 96): GeneratedIsland {
   scarLogging(tiles, seed, width, height)
   paintBiomes(tiles)
   placeDeposits(tiles, seed)
+  placeLandmarks(tiles, seed, villages)
   for (const tile of tiles) tile.explored = true
 
   const buildings: Building[] = [
@@ -539,6 +542,96 @@ function carveLandBridge(tiles: Tile[], start: { x: number; y: number }, goal: {
       tile.forestHealth = 40
       tile.biodiversity = 40
     }
+  }
+}
+
+export function placeLandmarks(tiles: Tile[], seed: number, villages: { x: number; y: number }[] = []): void {
+  if (tiles.some((tile) => tile.feature)) return
+  const placed: { x: number; y: number }[] = []
+  const farEnough = (tile: Tile, gap: number) =>
+    placed.every((spot) => Math.max(Math.abs(spot.x - tile.x), Math.abs(spot.y - tile.y)) >= gap)
+
+  const mark = (tile: Tile, feature: LandmarkId, discovered: boolean, health: number) => {
+    if (tile.feature) return false
+    tile.feature = feature
+    tile.featureHealth = health
+    if (discovered) tile.discovered = true
+    if (feature === 'waterfall' || feature === 'bat_cave' || feature === 'reef' || feature === 'turtle') {
+      tile.biodiversity = Math.max(tile.biodiversity, feature === 'reef' ? 78 : 86)
+    }
+    placed.push({ x: tile.x, y: tile.y })
+    return true
+  }
+
+  const fallSpots = tiles
+    .filter((tile) => {
+      if (tile.kind !== 'river') return false
+      return neighbors(tiles, tile.x, tile.y).some((n) => {
+        const other = tileAt(tiles, n.x, n.y)
+        return Boolean(other && (other.kind === 'rock' || other.elevation >= 2))
+      })
+    })
+    .sort((a, b) => hash2(a.x, a.y, seed + 201) - hash2(b.x, b.y, seed + 201))
+  let falls = 0
+  for (const tile of fallSpots) {
+    if (falls >= 2) break
+    if (!farEnough(tile, 8)) continue
+    if (mark(tile, 'waterfall', false, 94)) falls++
+  }
+  if (falls === 0) {
+    const river = tiles.find((tile) => tile.kind === 'river')
+    if (river) {
+      mark(river, 'waterfall', false, 90)
+      falls = 1
+    }
+  }
+
+  const caveSpots = tiles
+    .filter((tile) => (tile.kind === 'rock' || tile.elevation >= 3) && !tile.hiddenSite && tile.kind !== 'ocean' && tile.kind !== 'river')
+    .sort((a, b) => hash2(a.x, a.y, seed + 211) - hash2(b.x, b.y, seed + 211))
+  let caves = 0
+  for (const tile of caveSpots) {
+    if (caves >= 2) break
+    if (!farEnough(tile, 7)) continue
+    if (mark(tile, 'bat_cave', false, 88)) caves++
+  }
+  if (caves === 0) {
+    const highland = tiles.find((tile) => tile.kind !== 'ocean' && tile.kind !== 'river' && tile.elevation >= 2 && !tile.feature)
+    if (highland) mark(highland, 'bat_cave', false, 84)
+  }
+
+  const reefSpots = tiles
+    .filter((tile) => tile.kind === 'ocean' && neighbors(tiles, tile.x, tile.y).some((n) => tileAt(tiles, n.x, n.y)?.kind === 'sand'))
+    .sort((a, b) => hash2(a.x, a.y, seed + 221) - hash2(b.x, b.y, seed + 221))
+  let reefs = 0
+  for (const tile of reefSpots) {
+    if (reefs >= 6) break
+    if (!farEnough(tile, 5)) continue
+    if (mark(tile, 'reef', true, 90)) reefs++
+  }
+
+  const turtleSpots = tiles
+    .filter((tile) => tile.kind === 'sand' && neighbors(tiles, tile.x, tile.y).some((n) => tileAt(tiles, n.x, n.y)?.kind === 'ocean'))
+    .sort((a, b) => hash2(a.x, a.y, seed + 231) - hash2(b.x, b.y, seed + 231))
+  let turtles = 0
+  for (const tile of turtleSpots) {
+    if (turtles >= 3) break
+    if (!farEnough(tile, 6)) continue
+    if (mark(tile, 'turtle', true, 86)) turtles++
+  }
+
+  const fisherySpots = tiles
+    .filter((tile) => {
+      if (tile.kind !== 'ocean') return false
+      return villages.some((village) => Math.max(Math.abs(village.x - tile.x), Math.abs(village.y - tile.y)) <= 5)
+        || neighbors(tiles, tile.x, tile.y).some((n) => tileAt(tiles, n.x, n.y)?.kind === 'sand')
+    })
+    .sort((a, b) => hash2(a.x, a.y, seed + 241) - hash2(b.x, b.y, seed + 241))
+  let fisheries = 0
+  for (const tile of fisherySpots) {
+    if (fisheries >= 3) break
+    if (!farEnough(tile, 6)) continue
+    if (mark(tile, 'fishery', true, 82)) fisheries++
   }
 }
 
