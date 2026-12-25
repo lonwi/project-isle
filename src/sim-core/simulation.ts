@@ -779,7 +779,10 @@ export class Simulation {
       return tile.kind !== 'ocean'
     }
     if (tile.kind === 'ocean' || tile.kind === 'river' || tile.kind === 'jungle') return false
-    if (kind === 'logging_camp') return tile.kind === 'forest' || tile.kind === 'clearing' || tile.kind === 'grass'
+    if (kind === 'logging_camp') {
+      if (tile.kind !== 'forest' && tile.kind !== 'clearing' && tile.kind !== 'grass') return false
+      return this.nearbyGroves(tile.x, tile.y, 3).length > 0
+    }
     if (kind === 'eco_lodge') return tile.kind === 'sand' || tile.kind === 'grass' || tile.kind === 'clearing' || tile.kind === 'forest'
     if (kind === 'ranger_station') return tile.kind === 'forest' || tile.kind === 'grass' || tile.kind === 'clearing'
     if (kind === 'sawmill' || kind === 'warehouse') {
@@ -797,8 +800,11 @@ export class Simulation {
       return { valid: false, reason: 'build.reason.occupied' }
     }
     if (!this.canBuildOn(tile, kind)) {
-      if (kind === 'logging_camp') return { valid: false, reason: 'build.reason.forest' }
       if (kind === 'coal_mine' || kind === 'gold_mine') return { valid: false, reason: 'build.reason.deposit' }
+      if (kind === 'logging_camp') {
+        const campTerrain = tile.kind === 'forest' || tile.kind === 'clearing' || tile.kind === 'grass'
+        return { valid: false, reason: campTerrain ? 'build.reason.forest' : 'build.reason.terrain' }
+      }
       return { valid: false, reason: 'build.reason.terrain' }
     }
     const cost = BUILD_COST[kind as keyof typeof BUILD_COST]

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GAME_CONFIG, type Locale } from '../config.ts'
 import { AudioEngine, type AudioSettings } from '../audio/AudioEngine.ts'
 import { readStoredLocale, storeLocale, translate, type MessageKey } from '../i18n/index.ts'
-import { exportSave, importSave, loadLocal, saveLocal } from '../persist/storage.ts'
+import { clearLocal, exportSave, importSave, loadLocal, saveLocal } from '../persist/storage.ts'
 import { GameRenderer, type CameraView } from '../render/GameRenderer.ts'
 import { agentBioKey, agentMood } from '../render/agentArt.ts'
 import { Minimap } from './Minimap.tsx'
@@ -41,12 +41,18 @@ interface HudState {
   pendingAction: { x: number; y: number; actions: TaskKind[] } | null
 }
 
-function hasLocalSave(): boolean {
+function bootSimulation(): { sim: Simulation; restored: boolean } {
   try {
-    return Boolean(localStorage.getItem(GAME_CONFIG.saveKey))
+    const loaded = loadLocal()
+    if (loaded) return { sim: Simulation.fromState(loaded), restored: true }
   } catch {
-    return false
+    try {
+      clearLocal()
+    } catch {
+      /* ignore */
+    }
   }
+  return { sim: new Simulation(GAME_CONFIG.startingSeed, readIslandSize()), restored: false }
 }
 
 function formatDelta(value: number): string {
@@ -121,7 +127,8 @@ function surveyedPercent(state: SimState): number {
   const surveyed = land.filter((tile) => tile.surveyed).length
   if (surveyed === 0) return 0
   const raw = (surveyed / land.length) * 100
-  return raw < 1 ? 1 : Math.round(raw)
+  if (raw < 10) return Math.max(0.1, Math.round(raw * 10) / 10)
+  return Math.round(raw)
 }
 
 function locationForTile(state: SimState, x: number, y: number): 'ocean' | 'jungle' | 'logging' | 'village' | 'river' | 'lodge' | 'hq' {
@@ -183,7 +190,8 @@ const DEFAULT_AUDIO: AudioSettings = {
 
 export function GameApp() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const simRef = useRef(new Simulation(GAME_CONFIG.startingSeed, readIslandSize()))
+  const [boot] = useState(() => bootSimulation())
+  const simRef = useRef(boot.sim)
   const rendererRef = useRef<GameRenderer | null>(null)
   const audioRef = useRef(new AudioEngine())
   const fileRef = useRef<HTMLInputElement>(null)
@@ -216,12 +224,15 @@ export function GameApp() {
   const [audio, setAudio] = useState<AudioSettings>(DEFAULT_AUDIO)
   const [ready, setReady] = useState(false)
   const [webglError, setWebglError] = useState(false)
-  const [islandSize, setIslandSize] = useState<number>(() => readIslandSize())
+  const [islandSize, setIslandSize] = useState<number>(() => boot.sim.getState().width)
   const [minimapCollapsed, setMinimapCollapsed] = useState(() => window.innerWidth < 860)
   const [cameraView, setCameraView] = useState<CameraView | null>(null)
-  const [showBriefing, setShowBriefing] = useState(() => !hasLocalSave())
+  const [showBriefing, setShowBriefing] = useState(() => !boot.restored)
+  const [dismissedAlertId, setDismissedAlertId] = useState<string | null>(null)
   const [guideCollapsed, setGuideCollapsed] = useState(false)
   const [guideDismissed, setGuideDismissed] = useState(false)
+  const [missionCollapsed, setMissionCollapsed] = useState(false)
+  const [leftTab, setLeftTab] = useState<'guide' | 'survey'>('guide')
   const [deltas, setDeltas] = useState(() => ({
     emu: recurringEmuDelta(simRef.current.getState()),
     timber: 0,
@@ -231,7 +242,7 @@ export function GameApp() {
     labor: 0,
   }))
   const [statPopover, setStatPopover] = useState<StatId | null>(null)
-  const [statAnchor, setStatAnchor] = useState({ left: 92, top: 92 })
+  const [statAnchor, setStatAnchor] = useState({ left: 96, top: 84 })
   const [showHq, setShowHq] = useState(false)
   const guideTilesRef = useRef<{ x: number; y: number }[]>([])
   const surveyedAtStart = useRef(simRef.current.getState().tiles.filter((tile) => tile.surveyed).length)
@@ -308,6 +319,7 @@ export function GameApp() {
       }
       uiRef.current.selectedAgentId = null
       uiRef.current.tool = 'inspect'
+      if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'
       pushHud({ pendingAction: null })
     }
 
@@ -349,11 +361,17 @@ export function GameApp() {
           }
           const eligible = eligibleCache.current.tiles
           const hover = uiRef.current.hover
-          let buildPreview = null as { kind: typeof uiRef.current.buildKind; valid: boolean; reason: string | null } | null
+          let buildPreview = null as { kind: typeof uiRef.current.buildKind; valid: boolean; reason: string | null; costLabel?: string | null } | null
           let reasonLabel: string | null = null
           if (uiRef.current.tool === 'build' && hover) {
             const place = sim.buildPlacement(uiRef.current.buildKind, hover.x, hover.y)
-            buildPreview = { kind: uiRef.current.buildKind, valid: place.valid, reason: place.reason }
+            const cost = BUILD_COST[uiRef.current.buildKind as keyof typeof BUILD_COST]
+            buildPreview = {
+              kind: uiRef.current.buildKind,
+              valid: place.valid,
+              reason: place.reason,
+              costLabel: cost ? `-${translate(localeRef.current, 'build.cost', { emu: cost.emu, timber: cost.timber })}` : null,
+            }
             reasonLabel = place.reason ? translate(localeRef.current, place.reason as MessageKey) : null
           }
           renderer.frame(
@@ -499,6 +517,18 @@ export function GameApp() {
       if (e.key === '3') simRef.current.setSpeed(3)
       if (e.key === '0') simRef.current.setSpeed(0)
       if (e.key === 'Escape') {
+        if (statPopover) {
+          setStatPopover(null)
+          return
+        }
+        if (showHq) {
+          setShowHq(false)
+          return
+        }
+        if (hud.showSettings || hud.showAudio || hud.showHelp) {
+          setHud((prev) => ({ ...prev, showSettings: false, showAudio: false, showHelp: false }))
+          return
+        }
         if (uiRef.current.tool === 'build') {
           uiRef.current.tool = 'inspect'
           pushHud({ pendingAction: null })
@@ -506,6 +536,7 @@ export function GameApp() {
         }
         uiRef.current.selectedAgentId = null
         uiRef.current.tool = 'inspect'
+        if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'
         pushHud({ pendingAction: null })
       }
       const step = 36
@@ -516,7 +547,26 @@ export function GameApp() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pushHud])
+  }, [pushHud, statPopover, showHq, hud.showSettings, hud.showAudio, hud.showHelp])
+
+  useEffect(() => {
+    const persist = () => {
+      try {
+        saveLocal(simRef.current.snapshot())
+      } catch {
+        /* ignore quota / private mode */
+      }
+    }
+    const id = window.setInterval(persist, 3000)
+    window.addEventListener('beforeunload', persist)
+    document.addEventListener('visibilitychange', persist)
+    return () => {
+      persist()
+      window.clearInterval(id)
+      window.removeEventListener('beforeunload', persist)
+      document.removeEventListener('visibilitychange', persist)
+    }
+  }, [])
 
   const selectedAgent = hud.sim.agents.find((a) => a.id === hud.selectedAgentId) ?? null
   const selectedTile = hud.selectedTile
@@ -547,6 +597,12 @@ export function GameApp() {
     else if (latestAlert.kind === 'crisis' || latestAlert.kind === 'trust_low') audioRef.current.play('crisis')
   }, [latestAlert])
 
+  useEffect(() => {
+    if (!latestAlert || latestAlert.kind === 'survey') return
+    const id = window.setTimeout(() => setDismissedAlertId(latestAlert.id), 4200)
+    return () => window.clearTimeout(id)
+  }, [latestAlert?.id, latestAlert?.kind])
+
   const setSpeed = (speed: Speed) => {
     audioRef.current.unlock()
     simRef.current.setSpeed(speed)
@@ -557,6 +613,7 @@ export function GameApp() {
   const deselectAgent = () => {
     uiRef.current.selectedAgentId = null
     uiRef.current.tool = 'inspect'
+    if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'
     audioRef.current.play('click')
     pushHud({ pendingAction: null })
   }
@@ -565,11 +622,16 @@ export function GameApp() {
     audioRef.current.unlock()
     uiRef.current.selectedAgentId = id
     const role = simRef.current.getState().agents.find((a) => a.id === id)?.role
-    if (role === 'builder') uiRef.current.tool = 'build'
-    else if (role === 'scout') {
+    if (role === 'builder') {
+      uiRef.current.tool = 'build'
+      if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'
+    } else if (role === 'scout') {
       uiRef.current.tool = 'explore'
       uiRef.current.overlay = 'survey'
-    } else uiRef.current.tool = 'inspect'
+    } else {
+      uiRef.current.tool = 'inspect'
+      if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'
+    }
     audioRef.current.play('click')
     pushHud()
   }
@@ -620,12 +682,23 @@ export function GameApp() {
     hud.sim.village.training > 0 || hud.sim.village.trust > START.trust,
   ]
   const guideDone = guideSteps.every(Boolean)
+  const guideAvailable = !guideDismissed && !guideDone
+  const surveyAvailable = hud.overlay === 'survey'
+  const leftHasTabs = guideAvailable && surveyAvailable
+  const showSurveySlot = surveyAvailable && (!guideAvailable || leftTab === 'survey')
+  const showGuideSlot = guideAvailable && !showSurveySlot
+  const leftHasContext = showSurveySlot || showGuideSlot
+  const showInspector = Boolean(selectedAgent || selectedTile || selectedBuilding)
 
   useEffect(() => {
     if (!showBriefing) return
     simRef.current.setSpeed(0)
     pushHud()
   }, [showBriefing, pushHud])
+
+  useEffect(() => {
+    setLeftTab(hud.overlay === 'survey' ? 'survey' : 'guide')
+  }, [hud.overlay])
 
   const beginMission = (freeForm = false) => {
     setShowBriefing(false)
@@ -678,6 +751,11 @@ export function GameApp() {
     setGuideDismissed(false)
     setGuideCollapsed(false)
     setShowBriefing(true)
+    try {
+      clearLocal()
+    } catch {
+      /* ignore */
+    }
     setDeltas({
       emu: recurringEmuDelta(simRef.current.getState()),
       timber: 0,
@@ -691,11 +769,22 @@ export function GameApp() {
   }
 
   return (
-    <div className="game-shell" onPointerDown={() => audioRef.current.unlock()}>
+    <div
+      className={`game-shell ${hud.tool === 'build' ? 'build-open' : ''}`}
+      onPointerDown={(event) => {
+        audioRef.current.unlock()
+        const target = event.target as HTMLElement
+        if (statPopover && !target.closest('.stat-pop') && !target.closest('.pill')) setStatPopover(null)
+        if ((hud.showSettings || hud.showAudio) && !target.closest('.popover') && !target.closest('.speed-row')) {
+          setHud((prev) => ({ ...prev, showSettings: false, showAudio: false }))
+        }
+      }}
+    >
       <canvas ref={canvasRef} className="game-canvas" />
       {!ready && !webglError && <div className="boot-card">{t('game.loading')}</div>}
       {webglError && <div className="boot-card">{t('game.webgl')}</div>}
 
+      <div className="hud-layer">
       <header className="top-bar glass">
         <div className="brand">
           <span className="brand-mark" />
@@ -712,12 +801,21 @@ export function GameApp() {
               key={pill.key}
               title={t(`pill.hint.${pill.id}` as MessageKey)}
               onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect()
-                const width = Math.min(320, window.innerWidth - 24)
-                const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left + rect.width / 2 - width / 2))
-                const top = Math.max(12, Math.min(window.innerHeight - 292, rect.bottom + 8))
+                setHud((prev) => ({ ...prev, showSettings: false, showAudio: false }))
+                const next = statPopover === pill.id ? null : pill.id
+                setStatPopover(next)
+                if (!next) return
+                const pillRect = event.currentTarget.getBoundingClientRect()
+                const layer = event.currentTarget.closest('.hud-layer')?.getBoundingClientRect()
+                const topBar = document.querySelector('.top-bar')?.getBoundingClientRect()
+                const center = document.querySelector('.hud-center')?.getBoundingClientRect()
+                if (!layer || !center || !topBar) return
+                const width = Math.min(320, Math.max(220, center.width))
+                const minLeft = center.left - layer.left
+                const maxLeft = Math.max(minLeft, center.right - layer.left - width)
+                const left = Math.max(minLeft, Math.min(pillRect.left - layer.left, maxLeft))
+                const top = Math.max(pillRect.bottom, topBar.bottom) - layer.top + 8
                 setStatAnchor({ left, top })
-                setStatPopover((prev) => (prev === pill.id ? null : pill.id))
               }}
             >
               <span className={`ico ${pill.icon}`} />
@@ -773,250 +871,451 @@ export function GameApp() {
           <button className="lang" onClick={() => setLocale(locale === 'pl' ? 'en' : 'pl')}>
             {locale === 'pl' ? 'PL / EN' : 'EN / PL'}
           </button>
-          <button onClick={() => setHud((p) => ({ ...p, showAudio: !p.showAudio, showSettings: false }))}>♪</button>
-          <button onClick={() => setHud((p) => ({ ...p, showSettings: !p.showSettings, showAudio: false }))}>⚙</button>
+          <button onClick={() => { setStatPopover(null); setHud((p) => ({ ...p, showAudio: !p.showAudio, showSettings: false })) }}>♪</button>
+          <button onClick={() => { setStatPopover(null); setHud((p) => ({ ...p, showSettings: !p.showSettings, showAudio: false })) }}>⚙</button>
         </div>
       </header>
 
-      <nav className="tool-rail glass">
-        <button className={hud.overlay === 'default' ? 'on' : ''} title={t('overlay.default')} onClick={() => { uiRef.current.overlay = 'default'; pushHud() }}><span>◎</span><small>{t('overlay.default.short')}</small></button>
-        <button className={hud.overlay === 'ecology' ? 'on' : ''} title={t('overlay.ecology')} onClick={() => { uiRef.current.overlay = 'ecology'; pushHud() }}><span>❧</span><small>{t('overlay.ecology.short')}</small></button>
-        <button className={hud.overlay === 'resources' ? 'on' : ''} title={t('overlay.resources')} onClick={() => { uiRef.current.overlay = 'resources'; pushHud() }}><span>▣</span><small>{t('overlay.resources.short')}</small></button>
-        <button className={hud.overlay === 'deposits' ? 'on' : ''} title={t('overlay.deposits')} onClick={() => { uiRef.current.overlay = 'deposits'; pushHud() }}><span>◆</span><small>{t('overlay.deposits.short')}</small></button>
-        <button className={hud.overlay === 'height' ? 'on' : ''} title={t('overlay.height')} onClick={() => { uiRef.current.overlay = 'height'; pushHud() }}><span>▲</span><small>{t('overlay.height.short')}</small></button>
-        <button className={showHq ? 'on' : ''} title={t('hud.hq')} onClick={() => setShowHq((v) => !v)}><span> HQ</span><small>{t('hud.hq')}</small></button>
-        <button className={hud.tool === 'build' ? 'on' : ''} title={t('tool.build')} onClick={() => { uiRef.current.tool = 'build'; uiRef.current.selectedAgentId = 'builder-1'; pushHud() }}><span>⌂</span><small>{t('tool.build.short')}</small></button>
-        <button className={hud.tool === 'forest' ? 'on' : ''} title={t('tool.forest')} onClick={() => { uiRef.current.tool = 'forest'; uiRef.current.selectedAgentId = 'scout-1'; pushHud() }}><span>♣</span><small>{t('tool.forest.short')}</small></button>
-        <button className={hud.tool === 'explore' || hud.overlay === 'survey' ? 'on' : ''} title={t('tool.explore')} onClick={() => { uiRef.current.tool = 'explore'; uiRef.current.selectedAgentId = 'scout-1'; uiRef.current.overlay = 'survey'; pushHud() }}><span>◉</span><small>{t('tool.explore.short')}</small></button>
-      </nav>
+      <div className="hud-body">
+        <div className={`hud-left ${leftHasContext ? 'has-context' : ''}`}>
+          <nav className="tool-rail glass">
+            <button className={hud.overlay === 'default' ? 'on' : ''} title={t('overlay.default')} onClick={() => { uiRef.current.overlay = 'default'; pushHud() }}><span>◎</span><small>{t('overlay.default.short')}</small></button>
+            <button className={hud.overlay === 'ecology' ? 'on' : ''} title={t('overlay.ecology')} onClick={() => { uiRef.current.overlay = 'ecology'; pushHud() }}><span>❧</span><small>{t('overlay.ecology.short')}</small></button>
+            <button className={hud.overlay === 'resources' ? 'on' : ''} title={t('overlay.resources')} onClick={() => { uiRef.current.overlay = 'resources'; pushHud() }}><span>▣</span><small>{t('overlay.resources.short')}</small></button>
+            <button className={hud.overlay === 'deposits' ? 'on' : ''} title={t('overlay.deposits')} onClick={() => { uiRef.current.overlay = 'deposits'; pushHud() }}><span>◆</span><small>{t('overlay.deposits.short')}</small></button>
+            <button className={hud.overlay === 'height' ? 'on' : ''} title={t('overlay.height')} onClick={() => { uiRef.current.overlay = 'height'; pushHud() }}><span>▲</span><small>{t('overlay.height.short')}</small></button>
+            <button className={showHq ? 'on' : ''} title={t('hud.hq')} onClick={() => { setShowHq((v) => !v); setStatPopover(null) }}><span> HQ</span><small>{t('hud.hq')}</small></button>
+            <button className={hud.tool === 'build' ? 'on' : ''} title={t('tool.build')} onClick={() => { uiRef.current.tool = 'build'; uiRef.current.selectedAgentId = 'builder-1'; if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'; pushHud() }}><span>⌂</span><small>{t('tool.build.short')}</small></button>
+            <button className={hud.tool === 'forest' ? 'on' : ''} title={t('tool.forest')} onClick={() => { uiRef.current.tool = 'forest'; uiRef.current.selectedAgentId = 'scout-1'; if (uiRef.current.overlay === 'survey') uiRef.current.overlay = 'default'; pushHud() }}><span>♣</span><small>{t('tool.forest.short')}</small></button>
+            <button className={hud.overlay === 'survey' ? 'on' : ''} title={t('tool.explore')} onClick={() => { uiRef.current.tool = 'explore'; uiRef.current.selectedAgentId = 'scout-1'; uiRef.current.overlay = 'survey'; pushHud() }}><span>◉</span><small>{t('tool.explore.short')}</small></button>
+          </nav>
 
-      {hud.tool === 'build' && (
-        <div className="build-bar glass">
-          {(['logging_camp', 'eco_lodge', 'ranger_station', 'road', 'sawmill', 'warehouse', 'coal_mine', 'gold_mine'] as BuildingKind[]).map((kind) => (
-            <button
-              key={kind}
-              className={hud.buildKind === kind ? 'on' : ''}
-              onClick={() => {
-                uiRef.current.buildKind = kind
-                pushHud()
-              }}
-            >
-              <strong>{t(`build.${kind}` as MessageKey)}</strong>
-              <span>{t('build.cost', { emu: BUILD_COST[kind as keyof typeof BUILD_COST].emu, timber: BUILD_COST[kind as keyof typeof BUILD_COST].timber })}</span>
-              <span>{t('build.upkeep', { n: UPKEEP[kind] })}</span>
-              <small>{t(`build.effect.${kind}` as MessageKey)}</small>
-            </button>
-          ))}
-          <small className="build-hint">{t('build.hint')}</small>
-        </div>
-      )}
-
-      <aside className="mission-card glass">
-        <div className="mission-head">
-          <h2>{t('mission.title')}</h2>
-          <button className="brief-reopen" onClick={() => setShowBriefing(true)} title={t('briefing.reopen')}>{t('briefing.reopen')}</button>
-        </div>
-        <p>{t('mission.body')}</p>
-        <MissionBar label={t('mission.emu', { n: mission.emu })} now={hud.sim.emu} goal={mission.emu} text={t('mission.progress', { now: hud.sim.emu, goal: mission.emu })} />
-        <MissionBar label={t('mission.bio', { n: mission.biodiversity })} now={hud.sim.biodiversity} goal={mission.biodiversity} text={t('mission.progress', { now: hud.sim.biodiversity, goal: mission.biodiversity })} />
-        <MissionBar label={t('mission.trust', { n: mission.trust })} now={Math.round(hud.sim.village.trust)} goal={mission.trust} text={t('mission.progress', { now: Math.round(hud.sim.village.trust), goal: mission.trust })} />
-        <p className={hud.sim.sanctuaryFound ? 'done' : ''}>{t('mission.sanctuary')} · {hud.sim.sanctuaryFound ? '1 / 1' : '0 / 1'}</p>
-      </aside>
-
-      {!guideDismissed && !guideDone && !statPopover && (
-        <aside className={`guide-card glass ${guideCollapsed ? 'collapsed' : ''}`}>
-          <div className="mission-head">
-            <h2>{t('guide.title')}</h2>
-            <button onClick={() => setGuideCollapsed((v) => !v)}>{guideCollapsed ? t('guide.expand') : t('guide.collapse')}</button>
-          </div>
-          {!guideCollapsed && (
-            <ol>
-              {(['guide.step1', 'guide.step2', 'guide.step3'] as const).map((key, index) => (
-                <li key={key} className={guideSteps[index] ? 'done' : ''}>
-                  <button onClick={() => runGuideStep(index)}>{t(key)}</button>
-                </li>
-              ))}
-            </ol>
-          )}
-        </aside>
-      )}
-
-      {selectedAgent && (
-        <aside className="agent-card glass">
-          <button className="card-close" title={t('hud.deselect')} onClick={() => deselectAgent()}>×</button>
-          <div className="agent-card-head">
-            <span className="portrait inspector-portrait">
-              <AgentPortrait role={selectedAgent.role} catalogId={selectedAgent.catalogId} />
-              <i className={`status-pip ${agentMood(selectedAgent)}`} />
-            </span>
-            <div>
-              <h3>{selectedAgent.name}</h3>
-              <p>{t(`agent.${selectedAgent.role}` as MessageKey)}</p>
-              <p>{agentStatusText(selectedAgent)}</p>
-              <p>{t('hud.eta')}: {simRef.current.etaTicks(selectedAgent.id)} {t('hud.ticks')}</p>
+          {leftHasContext && (
+            <div className="left-slot">
+              {leftHasTabs && (
+                <div className="slot-tabs">
+                  <button className={leftTab === 'guide' ? 'on' : ''} onClick={() => setLeftTab('guide')}>{t('slot.guide')}</button>
+                  <button className={leftTab === 'survey' ? 'on' : ''} onClick={() => setLeftTab('survey')}>{t('slot.survey')}</button>
+                </div>
+              )}
+              {showGuideSlot && (
+                <aside className={`guide-card glass ${guideCollapsed ? 'collapsed' : ''}`}>
+                  <div className="mission-head">
+                    <h2>{t('guide.title')}</h2>
+                    <button onClick={() => setGuideCollapsed((v) => !v)}>{guideCollapsed ? t('guide.expand') : t('guide.collapse')}</button>
+                  </div>
+                  {!guideCollapsed && (
+                    <ol>
+                      {(['guide.step1', 'guide.step2', 'guide.step3'] as const).map((key, index) => (
+                        <li key={key} className={guideSteps[index] ? 'done' : ''}>
+                          <button onClick={() => runGuideStep(index)}>{t(key)}</button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </aside>
+              )}
+              {showSurveySlot && (
+                <aside className="survey-card glass">
+                  <h3>{t('survey.title')}</h3>
+                  <p>{t('survey.progress', { pct: surveyPct })}</p>
+                  <div className="bar"><span style={{ width: `${Math.min(100, surveyPct)}%` }} /></div>
+                  <ul className="survey-legend">
+                    <li><i className="surveyed" />{t('survey.surveyed')}</li>
+                    <li><i className="unsurveyed" />{t('survey.unsurveyed')}</li>
+                    <li><i className="found" />{t('survey.sites')}</li>
+                  </ul>
+                  <div className="site-list">
+                    {foundSites.length === 0 && <p className="muted">{t('survey.none')}</p>}
+                    {foundSites.map((site) => (
+                      <button key={`${site.x},${site.y}`} onClick={() => rendererRef.current?.focusTile(site.x, site.y)}>
+                        {t(site.labelKey)} ({site.x}, {site.y})
+                      </button>
+                    ))}
+                  </div>
+                </aside>
+              )}
             </div>
-          </div>
-          <p className="muted">{agentBio(selectedAgent.catalogId, selectedAgent.role)}</p>
-          {builderTask?.buildingKind && (
-            <p className="build-progress-line">{t('build.working', { name: t(`build.${builderTask.buildingKind}` as MessageKey), pct: builderPct })}</p>
           )}
-          {Object.entries(selectedAgent.skills).map(([skill, value]) => (
-            <div className="skill-bar" key={skill}>
-              <span>{t(`skill.${skill}` as MessageKey)}</span>
-              <div className="bar"><span style={{ width: `${value}%` }} /></div>
-            </div>
-          ))}
-          <p>{t('hud.upkeep')}: {selectedAgent.upkeep} $</p>
-          <p>{t('hud.queue')}: {selectedAgent.tasks.map((task) => t(`task.${task.kind}` as MessageKey)).join(' → ') || '—'}</p>
-          {selectedAgent.progressMax > 0 && (
-            <div className="bar"><span style={{ width: `${Math.round((selectedAgent.progress / selectedAgent.progressMax) * 100)}%` }} /></div>
-          )}
-          {selectedAgent.role === 'scout' && (
-            <div className="survey-summary">
-              <p>{t('survey.progress', { pct: surveyPct })}</p>
-              <div className="bar"><span style={{ width: `${surveyPct}%` }} /></div>
-              <div className="site-list">
-                {foundSites.slice(0, 6).map((site) => (
-                  <button key={`${site.x},${site.y}`} onClick={() => rendererRef.current?.focusTile(site.x, site.y)}>
-                    {t(site.labelKey)} ({site.x}, {site.y})
-                  </button>
-                ))}
+
+          <Minimap
+            state={hud.sim}
+            view={cameraView}
+            label={t('hud.minimap')}
+            collapsed={minimapCollapsed}
+            onToggle={() => setMinimapCollapsed((v) => !v)}
+            onJump={(x, y) => rendererRef.current?.jumpToTile(x, y)}
+          />
+        </div>
+
+        <div className="hud-center">
+          <div className="center-stack">
+            {hud.toast && <div className="toast glass">{hud.toast}</div>}
+            {latestAlert && latestAlert.kind !== 'survey' && dismissedAlertId !== latestAlert.id && (
+              <div className="alert-card glass">
+                {t(`alert.${latestAlert.kind}` as MessageKey)}
               </div>
-            </div>
-          )}
-          <div className="agent-card-actions">
-            <button onClick={() => focusAgent(selectedAgent.id)}>{t('hud.focus')}</button>
-            <button onClick={() => { simRef.current.cancelTasks(selectedAgent.id); pushHud() }}>{t('hud.cancel')}</button>
-          </div>
-        </aside>
-      )}
-
-      {hud.overlay === 'survey' && (
-        <aside className="survey-card glass">
-          <h3>{t('survey.title')}</h3>
-          <p>{t('survey.progress', { pct: surveyPct })}</p>
-          <div className="bar"><span style={{ width: `${surveyPct}%` }} /></div>
-          <ul className="survey-legend">
-            <li><i className="surveyed" />{t('survey.surveyed')}</li>
-            <li><i className="unsurveyed" />{t('survey.unsurveyed')}</li>
-            <li><i className="found" />{t('survey.sites')}</li>
-          </ul>
-          <div className="site-list">
-            {foundSites.length === 0 && <p className="muted">{t('survey.none')}</p>}
-            {foundSites.map((site) => (
-              <button key={`${site.x},${site.y}`} onClick={() => rendererRef.current?.focusTile(site.x, site.y)}>
-                {t(site.labelKey)} ({site.x}, {site.y})
-              </button>
-            ))}
-          </div>
-        </aside>
-      )}
-
-      {(selectedTile || selectedBuilding) && (
-        <aside className={`tile-card glass ${selectedAgent ? '' : 'solo'}`}>
-          <h3>{t('panel.tile')}</h3>
-          {selectedTile && (
-            <div className="inspect">
-              <p>{t(`tile.${selectedTile.kind}` as MessageKey)}</p>
-              <p>{t('tile.health')}: {Math.round(selectedTile.forestHealth)}</p>
-              <p>{t('hud.biodiversity')}: {Math.round(selectedTile.biodiversity)}</p>
-              <p>{t('tile.pollution')}: {Math.round(selectedTile.pollution)}</p>
-              <p>{t('tile.timber')}: {selectedTile.timber}/{selectedTile.timberMax}</p>
-              {selectedTile.deposit && (
-                <p>
-                  {t('tile.deposit')}: {selectedTile.surveyed || selectedTile.deposit === 'timber' ? `${t(`deposit.${selectedTile.deposit}` as MessageKey)} ${selectedTile.depositAmount}` : t('tile.hidden')}
-                </p>
-              )}
-              {selectedTile.discovered && selectedTile.hiddenSite && <p>{t(`site.${selectedTile.hiddenSite}` as MessageKey)}</p>}
-              {hud.selectedAgentId && selectedTile && (
-                <p className="muted">{t('task.survey.reward', { bio: simRef.current.surveyPreview(selectedTile.x, selectedTile.y).biodiversity })}</p>
-              )}
-              {selectedConstruction && selectedConstruction.task.buildingKind && (
-                <p>{t('build.site', { name: t(`build.${selectedConstruction.task.buildingKind}` as MessageKey), builder: selectedConstruction.agent.name, pct: selectedConstruction.pct, eta: simRef.current.etaTicks(selectedConstruction.agent.id) })}</p>
-              )}
-            </div>
-          )}
-          {selectedBuilding && selectedBuilding.kind !== 'hq' && selectedBuilding.kind !== 'village' && selectedBuilding.kind !== 'road' && (
-            <div>
-              <h3>{t(`build.${selectedBuilding.kind}` as MessageKey)}</h3>
-              <p>{selectedBuilding.stalled ? t('hud.stalled') : selectedBuilding.active ? t('hud.active') : t('hud.idle')}</p>
-              {selectedBuilding.stallReason && <p className="muted">{t(`stall.${selectedBuilding.stallReason}` as MessageKey)}</p>}
-              {(selectedBuilding.kind === 'warehouse' || selectedBuilding.kind === 'sawmill' || selectedBuilding.kind === 'coal_mine') && (
-                <div className="priority-row">
-                  {(['internal', 'export'] as const).map((mode) => (
+            )}
+            {hud.showSettings && (
+              <div className="popover glass settings">
+                <button onClick={() => { saveLocal(simRef.current.snapshot()); toast('hud.saved') }}>{t('hud.save')}</button>
+                <div className="size-row">
+                  <span>{t('hud.islandSize')}</span>
+                  {([
+                    ['small', GAME_CONFIG.islandSizes.small],
+                    ['medium', GAME_CONFIG.islandSizes.medium],
+                    ['large', GAME_CONFIG.islandSizes.large],
+                  ] as const).map(([key, size]) => (
                     <button
-                      key={mode}
-                      className={selectedBuilding.mode === mode ? 'on' : ''}
-                      onClick={() => { simRef.current.setWarehouseMode(selectedBuilding.id, mode); pushHud() }}
+                      key={key}
+                      className={islandSize === size ? 'on' : ''}
+                      onClick={() => {
+                        setIslandSize(size)
+                        storeIslandSize(size)
+                      }}
                     >
-                      {t(`mode.${mode}` as MessageKey)}
+                      {t(`hud.size.${key}` as MessageKey)}
                     </button>
                   ))}
                 </div>
-              )}
-              <div className="priority-row">
-                {(['high', 'normal', 'low'] as Priority[]).map((priority) => (
+                <button onClick={() => {
+                  try {
+                    const loaded = loadLocal()
+                    if (!loaded) return toast('hud.noSave')
+                    simRef.current = Simulation.fromState(loaded)
+                    setShowBriefing(false)
+                    toast('hud.loaded')
+                    pushHud()
+                  } catch {
+                    simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize)
+                    resetMissionUi()
+                    toast('save.incompatible')
+                    pushHud()
+                  }
+                }}>{t('hud.load')}</button>
+                <button onClick={() => { exportSave(simRef.current.snapshot()); toast('hud.exported') }}>{t('hud.export')}</button>
+                <button onClick={() => fileRef.current?.click()}>{t('hud.import')}</button>
+                <button onClick={() => {
+                  if (!window.confirm(t('hud.confirmNew'))) return
+                  simRef.current = new Simulation(Date.now() % 100000, islandSize)
+                  resetMissionUi()
+                  pushHud()
+                }}>{t('hud.newIsland')}</button>
+                <button onClick={() => { simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize); resetMissionUi(); pushHud() }}>{t('hud.reset')}</button>
+                <button onClick={() => setHud((p) => ({ ...p, showHelp: true, showSettings: false }))}>{t('hud.help')}</button>
+              </div>
+            )}
+            {hud.showAudio && (
+              <div className="popover glass audio">
+                {(['ambient', 'sfx', 'alerts'] as const).map((bus) => (
+                  <label key={bus}>
+                    {t(`hud.${bus}` as MessageKey)}
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={audio[bus]}
+                      onChange={(e) => setAudio((prev) => ({ ...prev, [bus]: Number(e.target.value) }))}
+                    />
+                    <input
+                      type="checkbox"
+                      checked={bus === 'ambient' ? audio.muteAmbient : bus === 'sfx' ? audio.muteSfx : audio.muteAlerts}
+                      onChange={(e) =>
+                        setAudio((prev) => ({
+                          ...prev,
+                          muteAmbient: bus === 'ambient' ? e.target.checked : prev.muteAmbient,
+                          muteSfx: bus === 'sfx' ? e.target.checked : prev.muteSfx,
+                          muteAlerts: bus === 'alerts' ? e.target.checked : prev.muteAlerts,
+                        }))
+                      }
+                    />
+                    {t('hud.mute')}
+                  </label>
+                ))}
+              </div>
+            )}
+            {hud.pendingAction && selectedAgent && (
+              <div className="action-card glass">
+                {hud.pendingAction.actions.map((action) => (
                   <button
-                    key={priority}
-                    className={selectedBuilding.priority === priority ? 'on' : ''}
-                    onClick={() => { simRef.current.setPriority(selectedBuilding.id, priority); pushHud() }}
+                    key={action}
+                    onClick={() => {
+                      const result = simRef.current.dispatch({
+                        agentId: selectedAgent.id,
+                        kind: action,
+                        x: hud.pendingAction!.x,
+                        y: hud.pendingAction!.y,
+                      })
+                      if (result.ok) audioRef.current.play('dispatch')
+                      else toast(result.reason as MessageKey)
+                      pushHud({ pendingAction: null })
+                    }}
                   >
-                    {t(`priority.${priority}` as MessageKey)}
+                    {t(`task.${action}` as MessageKey)}
+                    {action === 'survey' && hud.pendingAction && (
+                      <small> {t('task.survey.reward', { bio: simRef.current.surveyPreview(hud.pendingAction.x, hud.pendingAction.y).biodiversity })}</small>
+                    )}
                   </button>
                 ))}
               </div>
-              <button onClick={() => { simRef.current.setBuildingActive(selectedBuilding.id, !selectedBuilding.active); pushHud() }}>
-                {selectedBuilding.active ? t('hud.idle') : t('hud.active')}
-              </button>
+            )}
+          </div>
+
+          {hud.tool === 'build' && (
+            <div className="build-bar glass">
+              {(['logging_camp', 'eco_lodge', 'ranger_station', 'road', 'sawmill', 'warehouse', 'coal_mine', 'gold_mine'] as BuildingKind[]).map((kind) => (
+                <button
+                  key={kind}
+                  className={hud.buildKind === kind ? 'on' : ''}
+                  title={t(`build.effect.${kind}` as MessageKey)}
+                  onClick={() => {
+                    uiRef.current.buildKind = kind
+                    pushHud()
+                  }}
+                >
+                  <strong>{t(`build.${kind}` as MessageKey)}</strong>
+                  <span>{t('build.cost', { emu: BUILD_COST[kind as keyof typeof BUILD_COST].emu, timber: BUILD_COST[kind as keyof typeof BUILD_COST].timber })}</span>
+                  <span>{t('build.upkeep', { n: UPKEEP[kind] })}</span>
+                </button>
+              ))}
+              <small className="build-hint">{t('build.hint')}</small>
             </div>
           )}
-          {(selectedBuilding?.kind === 'village' || selectedBuilding?.kind === 'hq') && (
-            <div>
-              <h3>{t(`build.${selectedBuilding.kind}` as MessageKey)}</h3>
-              <p>{t('village.food')}: {Math.round(hud.sim.village.food)}</p>
-              <p>{t('village.population')}: {hud.sim.village.population}</p>
-              <p>{t('village.efficiency')}: {Math.round(hud.sim.village.efficiency)}</p>
-              <p>{t('village.labor')}: {hud.sim.village.laborUsed}/{hud.sim.village.labor}</p>
-              <p>{t('village.unskilled')}: {hud.sim.village.unskilledLabor || t('village.laborLock')}</p>
-              <p>{t('village.prosperity')}: {Math.round(hud.sim.village.prosperity)}</p>
-              <p>{t('hud.trust')}: {Math.round(hud.sim.village.trust)}</p>
-              <p className="muted">{t('flow.hint')}</p>
-            </div>
+        </div>
+
+        <div className="hud-right">
+          {showHq ? (
+            <aside className="hq-panel glass">
+              <div className="mission-head">
+                <h3>{t('hq.title')}</h3>
+                <button onClick={() => setShowHq(false)}>{t('hud.close')}</button>
+              </div>
+              <p>{t('hq.staff', { n: hud.sim.agents.length })}</p>
+              {hud.sim.agents.map((agent) => (
+                <div className="hq-row" key={agent.id}>
+                  <span className="portrait hq-portrait">
+                    <AgentPortrait role={agent.role} catalogId={agent.catalogId} />
+                    <i className={`status-pip ${agentMood(agent)}`} />
+                  </span>
+                  <div>
+                    <strong>{agent.name}</strong>
+                    <span className="hq-badges">
+                      <span className="hq-badge">{t(`agent.${agent.role}` as MessageKey)}</span>
+                      {Object.keys(agent.skills).map((skill) => (
+                        <span className="hq-badge skill" key={skill}>{t(`skill.${skill}` as MessageKey)}</span>
+                      ))}
+                    </span>
+                    <span className="hq-status">{agentStatusText(agent)}</span>
+                    <small className="hq-bio">{agentBio(agent.catalogId, agent.role)}</small>
+                    <small>{t('hq.wage', { n: agent.upkeep })}</small>
+                  </div>
+                  <div className="hq-actions">
+                    <button onClick={() => { const result = simRef.current.trainAgent(agent.id); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('trust'); pushHud() }}>{t('hq.train')}</button>
+                    <button onClick={() => { const result = simRef.current.fireAgent(agent.id); if (!result.ok) toast(result.reason as MessageKey); pushHud() }}>{t('hq.fire')}</button>
+                  </div>
+                </div>
+              ))}
+              <h3>{t('hq.candidates')}</h3>
+              {hud.sim.roster.filter((entry) => !entry.hired).map((entry) => (
+                <div className="hq-row" key={entry.catalogId}>
+                  <span className="portrait hq-portrait"><AgentPortrait role={entry.role} catalogId={entry.catalogId} /></span>
+                  <div>
+                    <strong>{entry.name}</strong>
+                    <span className="hq-badges">
+                      <span className="hq-badge">{t(`agent.${entry.role}` as MessageKey)}</span>
+                      {Object.keys(entry.skills).map((skill) => (
+                        <span className="hq-badge skill" key={skill}>{t(`skill.${skill}` as MessageKey)}</span>
+                      ))}
+                    </span>
+                    <small className="hq-bio">{agentBio(entry.catalogId, entry.role)}</small>
+                  </div>
+                  <button onClick={() => { const result = simRef.current.hireAgent(entry.catalogId); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('build'); pushHud() }}>{t('hq.hire')}</button>
+                </div>
+              ))}
+            </aside>
+          ) : (
+            <>
+              <aside className={`mission-card glass ${missionCollapsed ? 'collapsed' : ''}`}>
+                <div className="mission-head">
+                  <h2>{t('mission.title')}</h2>
+                  <button onClick={() => setMissionCollapsed((v) => !v)}>{missionCollapsed ? t('mission.expand') : t('mission.collapse')}</button>
+                  <button className="brief-reopen" onClick={() => setShowBriefing(true)} title={t('briefing.reopen')}>{t('briefing.reopen')}</button>
+                </div>
+                {!missionCollapsed && (
+                  <>
+                    <p>{t('mission.body')}</p>
+                    <MissionBar label={t('mission.emu', { n: mission.emu })} now={hud.sim.emu} goal={mission.emu} text={t('mission.progress', { now: hud.sim.emu, goal: mission.emu })} />
+                    <MissionBar label={t('mission.bio', { n: mission.biodiversity })} now={hud.sim.biodiversity} goal={mission.biodiversity} text={t('mission.progress', { now: hud.sim.biodiversity, goal: mission.biodiversity })} />
+                    <MissionBar label={t('mission.trust', { n: mission.trust })} now={Math.round(hud.sim.village.trust)} goal={mission.trust} text={t('mission.progress', { now: Math.round(hud.sim.village.trust), goal: mission.trust })} />
+                    <p className={hud.sim.sanctuaryFound ? 'done' : ''}>{t('mission.sanctuary')} · {hud.sim.sanctuaryFound ? '1 / 1' : '0 / 1'}</p>
+                  </>
+                )}
+              </aside>
+
+              {showInspector && (
+                <aside className="inspector-card glass">
+                  <button
+                    className="card-close"
+                    title={t('hud.deselect')}
+                    onClick={() => {
+                      deselectAgent()
+                      pushHud({ selectedTile: null, pendingAction: null })
+                    }}
+                  >
+                    ×
+                  </button>
+                  {selectedAgent && (
+                    <section className="inspector-section agent-card">
+                      <div className="agent-card-head">
+                        <span className="portrait inspector-portrait">
+                          <AgentPortrait role={selectedAgent.role} catalogId={selectedAgent.catalogId} />
+                          <i className={`status-pip ${agentMood(selectedAgent)}`} />
+                        </span>
+                        <div>
+                          <h3>{selectedAgent.name}</h3>
+                          <p>{t(`agent.${selectedAgent.role}` as MessageKey)}</p>
+                          <p>{agentStatusText(selectedAgent)}</p>
+                          <p>{t('hud.eta')}: {simRef.current.etaTicks(selectedAgent.id)} {t('hud.ticks')}</p>
+                        </div>
+                      </div>
+                      <p className="muted">{agentBio(selectedAgent.catalogId, selectedAgent.role)}</p>
+                      {builderTask?.buildingKind && (
+                        <p className="build-progress-line">{t('build.working', { name: t(`build.${builderTask.buildingKind}` as MessageKey), pct: builderPct })}</p>
+                      )}
+                      {Object.entries(selectedAgent.skills).map(([skill, value]) => (
+                        <div className="skill-bar" key={skill}>
+                          <span>{t(`skill.${skill}` as MessageKey)}</span>
+                          <div className="bar"><span style={{ width: `${value}%` }} /></div>
+                        </div>
+                      ))}
+                      <p>{t('hud.upkeep')}: {selectedAgent.upkeep} $</p>
+                      <p>{t('hud.queue')}: {selectedAgent.tasks.map((task) => t(`task.${task.kind}` as MessageKey)).join(' → ') || '—'}</p>
+                      {selectedAgent.progressMax > 0 && (
+                        <div className="bar"><span style={{ width: `${Math.round((selectedAgent.progress / selectedAgent.progressMax) * 100)}%` }} /></div>
+                      )}
+                      <div className="agent-card-actions">
+                        <button onClick={() => focusAgent(selectedAgent.id)}>{t('hud.focus')}</button>
+                        <button onClick={() => { simRef.current.cancelTasks(selectedAgent.id); pushHud() }}>{t('hud.cancel')}</button>
+                      </div>
+                    </section>
+                  )}
+                  {(selectedTile || selectedBuilding) && (
+                    <section className="inspector-section tile-card">
+                      <h3>{t('panel.tile')}</h3>
+                      {selectedTile && (
+                        <div className="inspect">
+                          <p>{t(`tile.${selectedTile.kind}` as MessageKey)}</p>
+                          <p>{t('tile.health')}: {Math.round(selectedTile.forestHealth)}</p>
+                          <p>{t('hud.biodiversity')}: {Math.round(selectedTile.biodiversity)}</p>
+                          <p>{t('tile.pollution')}: {Math.round(selectedTile.pollution)}</p>
+                          <p>{t('tile.timber')}: {selectedTile.timber}/{selectedTile.timberMax}</p>
+                          {selectedTile.deposit && (
+                            <p>
+                              {t('tile.deposit')}: {selectedTile.surveyed || selectedTile.deposit === 'timber' ? `${t(`deposit.${selectedTile.deposit}` as MessageKey)} ${selectedTile.depositAmount}` : t('tile.hidden')}
+                            </p>
+                          )}
+                          {selectedTile.discovered && selectedTile.hiddenSite && <p>{t(`site.${selectedTile.hiddenSite}` as MessageKey)}</p>}
+                          {selectedAgent?.role === 'scout' && (hud.overlay === 'survey' || hud.tool === 'explore') && selectedTile && (
+                            <p className="muted">{t('task.survey.reward', { bio: simRef.current.surveyPreview(selectedTile.x, selectedTile.y).biodiversity })}</p>
+                          )}
+                          {selectedConstruction && selectedConstruction.task.buildingKind && (
+                            <p>{t('build.site', { name: t(`build.${selectedConstruction.task.buildingKind}` as MessageKey), builder: selectedConstruction.agent.name, pct: selectedConstruction.pct, eta: simRef.current.etaTicks(selectedConstruction.agent.id) })}</p>
+                          )}
+                        </div>
+                      )}
+                      {selectedBuilding && selectedBuilding.kind !== 'hq' && selectedBuilding.kind !== 'village' && selectedBuilding.kind !== 'road' && (
+                        <div>
+                          <h3>{t(`build.${selectedBuilding.kind}` as MessageKey)}</h3>
+                          <p>{selectedBuilding.stalled ? t('hud.stalled') : selectedBuilding.active ? t('hud.active') : t('hud.idle')}</p>
+                          {selectedBuilding.stallReason && <p className="muted">{t(`stall.${selectedBuilding.stallReason}` as MessageKey)}</p>}
+                          {(selectedBuilding.kind === 'warehouse' || selectedBuilding.kind === 'sawmill' || selectedBuilding.kind === 'coal_mine') && (
+                            <div className="priority-row">
+                              {(['internal', 'export'] as const).map((mode) => (
+                                <button
+                                  key={mode}
+                                  className={selectedBuilding.mode === mode ? 'on' : ''}
+                                  onClick={() => { simRef.current.setWarehouseMode(selectedBuilding.id, mode); pushHud() }}
+                                >
+                                  {t(`mode.${mode}` as MessageKey)}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <div className="priority-row">
+                            {(['high', 'normal', 'low'] as Priority[]).map((priority) => (
+                              <button
+                                key={priority}
+                                className={selectedBuilding.priority === priority ? 'on' : ''}
+                                onClick={() => { simRef.current.setPriority(selectedBuilding.id, priority); pushHud() }}
+                              >
+                                {t(`priority.${priority}` as MessageKey)}
+                              </button>
+                            ))}
+                          </div>
+                          <button onClick={() => { simRef.current.setBuildingActive(selectedBuilding.id, !selectedBuilding.active); pushHud() }}>
+                            {selectedBuilding.active ? t('hud.idle') : t('hud.active')}
+                          </button>
+                        </div>
+                      )}
+                      {(selectedBuilding?.kind === 'village' || selectedBuilding?.kind === 'hq') && (
+                        <div>
+                          <h3>{t(`build.${selectedBuilding.kind}` as MessageKey)}</h3>
+                          <p>{t('village.food')}: {Math.round(hud.sim.village.food)}</p>
+                          <p>{t('village.population')}: {hud.sim.village.population}</p>
+                          <p>{t('village.efficiency')}: {Math.round(hud.sim.village.efficiency)}</p>
+                          <p>{t('village.labor')}: {hud.sim.village.laborUsed}/{hud.sim.village.labor}</p>
+                          <p>{t('village.unskilled')}: {hud.sim.village.unskilledLabor || t('village.laborLock')}</p>
+                          <p>{t('village.prosperity')}: {Math.round(hud.sim.village.prosperity)}</p>
+                          <p>{t('hud.trust')}: {Math.round(hud.sim.village.trust)}</p>
+                          <p className="muted">{t('flow.hint')}</p>
+                        </div>
+                      )}
+                    </section>
+                  )}
+                </aside>
+              )}
+            </>
           )}
+        </div>
+      </div>
+      {statPopover && (
+        <aside className="stat-pop glass" style={{ left: statAnchor.left, top: statAnchor.top }}>
+          {(() => {
+            const report = simRef.current.resourceBreakdown(statPopover)
+            const onceSpend = hud.sim.lastOneTimeSpend
+            const onceGain = hud.sim.lastOneTimeGain
+            return (
+              <>
+                <div className="mission-head">
+                  <h3>{t(`hud.${statPopover === 'emu' ? 'emu' : statPopover === 'labor' ? 'labor' : statPopover === 'trust' ? 'trust' : statPopover}` as MessageKey)}</h3>
+                  <button onClick={() => setStatPopover(null)}>{t('hud.close')}</button>
+                </div>
+                <p><b>{report.value}</b></p>
+                <p className="muted">{t(`pill.about.${statPopover}` as MessageKey)}</p>
+                <strong>{t('pill.sources')}</strong>
+                {report.sources.map((line) => (
+                  <p key={line.key}>{t(line.key as MessageKey)}: +{line.amount}</p>
+                ))}
+                <strong>{t('pill.drains')}</strong>
+                {report.drains.map((line) => (
+                  <p key={line.key}>{t(line.key as MessageKey)}: −{line.amount}</p>
+                ))}
+                {statPopover === 'emu' && (onceSpend > 0 || onceGain > 0) && (
+                  <>
+                    <strong>{t('pill.once')}</strong>
+                    {onceSpend > 0 && <p>{t('pill.onceSpend')}: −{onceSpend}</p>}
+                    {onceGain > 0 && <p>{t('pill.onceGain')}: +{onceGain}</p>}
+                  </>
+                )}
+                <strong>{t('pill.actions')}</strong>
+                <p>{t(`pill.hint.${statPopover}` as MessageKey)}</p>
+              </>
+            )
+          })()}
         </aside>
       )}
-
-      {latestAlert && latestAlert.kind !== 'survey' && (
-        <div className="alert-card glass">
-          {t(`alert.${latestAlert.kind}` as MessageKey)}
-        </div>
-      )}
-
-      {hud.pendingAction && selectedAgent && (
-        <div className="action-card glass">
-          {hud.pendingAction.actions.map((action) => (
-            <button
-              key={action}
-              onClick={() => {
-                const result = simRef.current.dispatch({
-                  agentId: selectedAgent.id,
-                  kind: action,
-                  x: hud.pendingAction!.x,
-                  y: hud.pendingAction!.y,
-                })
-                if (result.ok) audioRef.current.play('dispatch')
-                else toast(result.reason as MessageKey)
-                pushHud({ pendingAction: null })
-              }}
-            >
-              {t(`task.${action}` as MessageKey)}
-              {action === 'survey' && hud.pendingAction && (
-                <small> {t('task.survey.reward', { bio: simRef.current.surveyPreview(hud.pendingAction.x, hud.pendingAction.y).biodiversity })}</small>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
+      </div>
 
       {hud.sim.crisis && (
         <div className="modal">
@@ -1081,185 +1380,6 @@ export function GameApp() {
         </div>
       )}
 
-      {hud.showSettings && (
-        <div className="popover glass settings">
-          <button onClick={() => { saveLocal(simRef.current.snapshot()); toast('hud.saved') }}>{t('hud.save')}</button>
-          <div className="size-row">
-            <span>{t('hud.islandSize')}</span>
-            {([
-              ['small', GAME_CONFIG.islandSizes.small],
-              ['medium', GAME_CONFIG.islandSizes.medium],
-              ['large', GAME_CONFIG.islandSizes.large],
-            ] as const).map(([key, size]) => (
-              <button
-                key={key}
-                className={islandSize === size ? 'on' : ''}
-                onClick={() => {
-                  setIslandSize(size)
-                  storeIslandSize(size)
-                }}
-              >
-                {t(`hud.size.${key}` as MessageKey)}
-              </button>
-            ))}
-          </div>
-          <button onClick={() => {
-            try {
-              const loaded = loadLocal()
-              if (!loaded) return toast('hud.noSave')
-              simRef.current = Simulation.fromState(loaded)
-              setShowBriefing(false)
-              toast('hud.loaded')
-              pushHud()
-            } catch {
-              simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize)
-              resetMissionUi()
-              toast('save.incompatible')
-              pushHud()
-            }
-          }}>{t('hud.load')}</button>
-          <button onClick={() => { exportSave(simRef.current.snapshot()); toast('hud.exported') }}>{t('hud.export')}</button>
-          <button onClick={() => fileRef.current?.click()}>{t('hud.import')}</button>
-          <button onClick={() => {
-            if (!window.confirm(t('hud.confirmNew'))) return
-            simRef.current = new Simulation(Date.now() % 100000, islandSize)
-            resetMissionUi()
-            pushHud()
-          }}>{t('hud.newIsland')}</button>
-          <button onClick={() => { simRef.current = new Simulation(GAME_CONFIG.startingSeed, islandSize); resetMissionUi(); pushHud() }}>{t('hud.reset')}</button>
-          <button onClick={() => setHud((p) => ({ ...p, showHelp: true, showSettings: false }))}>{t('hud.help')}</button>
-        </div>
-      )}
-
-      {hud.showAudio && (
-        <div className="popover glass audio">
-          {(['ambient', 'sfx', 'alerts'] as const).map((bus) => (
-            <label key={bus}>
-              {t(`hud.${bus}` as MessageKey)}
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={audio[bus]}
-                onChange={(e) => setAudio((prev) => ({ ...prev, [bus]: Number(e.target.value) }))}
-              />
-              <input
-                type="checkbox"
-                checked={bus === 'ambient' ? audio.muteAmbient : bus === 'sfx' ? audio.muteSfx : audio.muteAlerts}
-                onChange={(e) =>
-                  setAudio((prev) => ({
-                    ...prev,
-                    muteAmbient: bus === 'ambient' ? e.target.checked : prev.muteAmbient,
-                    muteSfx: bus === 'sfx' ? e.target.checked : prev.muteSfx,
-                    muteAlerts: bus === 'alerts' ? e.target.checked : prev.muteAlerts,
-                  }))
-                }
-              />
-              {t('hud.mute')}
-            </label>
-          ))}
-        </div>
-      )}
-
-      <Minimap
-        state={hud.sim}
-        view={cameraView}
-        label={t('hud.minimap')}
-        collapsed={minimapCollapsed}
-        onToggle={() => setMinimapCollapsed((v) => !v)}
-        onJump={(x, y) => rendererRef.current?.jumpToTile(x, y)}
-      />
-
-      {statPopover && (
-        <aside className="stat-pop glass" style={{ left: statAnchor.left, top: statAnchor.top }}>
-          {(() => {
-            const report = simRef.current.resourceBreakdown(statPopover)
-            const onceSpend = hud.sim.lastOneTimeSpend
-            const onceGain = hud.sim.lastOneTimeGain
-            return (
-              <>
-                <div className="mission-head">
-                  <h3>{t(`hud.${statPopover === 'emu' ? 'emu' : statPopover === 'labor' ? 'labor' : statPopover === 'trust' ? 'trust' : statPopover}` as MessageKey)}</h3>
-                  <button onClick={() => setStatPopover(null)}>{t('hud.close')}</button>
-                </div>
-                <p><b>{report.value}</b></p>
-                <p className="muted">{t(`pill.about.${statPopover}` as MessageKey)}</p>
-                <strong>{t('pill.sources')}</strong>
-                {report.sources.map((line) => (
-                  <p key={line.key}>{t(line.key as MessageKey)}: +{line.amount}</p>
-                ))}
-                <strong>{t('pill.drains')}</strong>
-                {report.drains.map((line) => (
-                  <p key={line.key}>{t(line.key as MessageKey)}: −{line.amount}</p>
-                ))}
-                {statPopover === 'emu' && (onceSpend > 0 || onceGain > 0) && (
-                  <>
-                    <strong>{t('pill.once')}</strong>
-                    {onceSpend > 0 && <p>{t('pill.onceSpend')}: −{onceSpend}</p>}
-                    {onceGain > 0 && <p>{t('pill.onceGain')}: +{onceGain}</p>}
-                  </>
-                )}
-                <strong>{t('pill.actions')}</strong>
-                <p>{t(`pill.hint.${statPopover}` as MessageKey)}</p>
-              </>
-            )
-          })()}
-        </aside>
-      )}
-
-      {showHq && (
-        <aside className="hq-panel glass">
-          <div className="mission-head">
-            <h3>{t('hq.title')}</h3>
-            <button onClick={() => setShowHq(false)}>{t('hud.close')}</button>
-          </div>
-          <p>{t('hq.staff', { n: hud.sim.agents.length })}</p>
-          {hud.sim.agents.map((agent) => (
-            <div className="hq-row" key={agent.id}>
-              <span className="portrait hq-portrait">
-                <AgentPortrait role={agent.role} catalogId={agent.catalogId} />
-                <i className={`status-pip ${agentMood(agent)}`} />
-              </span>
-              <div>
-                <strong>{agent.name}</strong>
-                <span className="hq-badges">
-                  <span className="hq-badge">{t(`agent.${agent.role}` as MessageKey)}</span>
-                  {Object.keys(agent.skills).map((skill) => (
-                    <span className="hq-badge skill" key={skill}>{t(`skill.${skill}` as MessageKey)}</span>
-                  ))}
-                </span>
-                <span className="hq-status">{agentStatusText(agent)}</span>
-                <small className="hq-bio">{agentBio(agent.catalogId, agent.role)}</small>
-                <small>{t('hq.wage', { n: agent.upkeep })}</small>
-              </div>
-              <div className="hq-actions">
-                <button onClick={() => { const result = simRef.current.trainAgent(agent.id); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('trust'); pushHud() }}>{t('hq.train')}</button>
-                <button onClick={() => { const result = simRef.current.fireAgent(agent.id); if (!result.ok) toast(result.reason as MessageKey); pushHud() }}>{t('hq.fire')}</button>
-              </div>
-            </div>
-          ))}
-          <h3>{t('hq.candidates')}</h3>
-          {hud.sim.roster.filter((entry) => !entry.hired).map((entry) => (
-            <div className="hq-row" key={entry.catalogId}>
-              <span className="portrait hq-portrait"><AgentPortrait role={entry.role} catalogId={entry.catalogId} /></span>
-              <div>
-                <strong>{entry.name}</strong>
-                <span className="hq-badges">
-                  <span className="hq-badge">{t(`agent.${entry.role}` as MessageKey)}</span>
-                  {Object.keys(entry.skills).map((skill) => (
-                    <span className="hq-badge skill" key={skill}>{t(`skill.${skill}` as MessageKey)}</span>
-                  ))}
-                </span>
-                <small className="hq-bio">{agentBio(entry.catalogId, entry.role)}</small>
-              </div>
-              <button onClick={() => { const result = simRef.current.hireAgent(entry.catalogId); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('build'); pushHud() }}>{t('hq.hire')}</button>
-            </div>
-          ))}
-        </aside>
-      )}
-
-      {hud.toast && <div className="toast glass">{hud.toast}</div>}
       <input
         ref={fileRef}
         type="file"

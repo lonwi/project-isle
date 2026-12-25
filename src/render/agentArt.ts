@@ -7,6 +7,8 @@ export const AGENT_ART_IDS = [
   'emma-herby',
   'dee-jarvis',
   'ian-banwell',
+  'doug-hammer',
+  'iain-mcneil',
 ] as const
 
 export type AgentArtId = (typeof AGENT_ART_IDS)[number]

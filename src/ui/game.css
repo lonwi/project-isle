@@ -1,7 +1,7 @@
 :root {
   color-scheme: dark;
-  --glass: rgba(10, 24, 20, 0.72);
-  --line: rgba(214, 232, 196, 0.16);
+  --glass: rgba(8, 28, 26, 0.78);
+  --line: rgba(224, 177, 90, 0.28);
   --text: #f3efe2;
   --muted: #c5d2bc;
   --gold: #e0b15a;
@@ -16,6 +16,113 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .game-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
 .game-canvas:active { cursor: grabbing; }
 
+.hud-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px;
+  pointer-events: none;
+}
+.hud-layer .top-bar,
+.hud-layer .tool-rail,
+.hud-layer .left-slot > *,
+.hud-layer .minimap,
+.hud-layer .hud-center > .build-bar,
+.hud-layer .center-stack > *,
+.hud-layer .hud-right > *,
+.hud-layer .stat-pop,
+.hud-layer .popover,
+.hud-layer .toast,
+.hud-layer .alert-card,
+.hud-layer .action-card,
+.hud-layer .build-bar,
+.hud-layer .inspector-card,
+.hud-layer .mission-card,
+.hud-layer .hq-panel,
+.hud-layer .guide-card,
+.hud-layer .survey-card,
+.hud-layer .slot-tabs {
+  pointer-events: auto;
+}
+.hud-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(280px, 320px);
+  gap: 16px;
+  min-height: 0;
+  pointer-events: none;
+}
+.hud-left {
+  display: grid;
+  grid-template-columns: 86px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
+  min-height: 0;
+  pointer-events: none;
+}
+.hud-left.has-context {
+  grid-template-columns: 86px minmax(220px, 260px);
+}
+.hud-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 10px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.center-stack {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.hud-layer .hud-center > .center-stack {
+  pointer-events: none;
+}
+.hud-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+.left-slot {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
+  pointer-events: none;
+}
+.slot-tabs {
+  display: flex;
+  gap: 6px;
+}
+.slot-tabs button {
+  flex: 1;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.slot-tabs button.on {
+  background: rgba(224, 177, 90, 0.22);
+  border-color: rgba(224, 177, 90, 0.55);
+}
+
 .glass {
   background: var(--glass);
   border: 1px solid var(--line);
@@ -24,19 +131,18 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 }
 
 .top-bar {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  right: 12px;
+  position: relative;
   min-height: 64px;
-  max-height: 76px;
-  border-radius: 18px;
+  height: 64px;
+  max-height: 64px;
+  border-radius: 16px;
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
   z-index: 8;
   flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 0 auto; }
@@ -146,20 +252,19 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 }
 
 .tool-rail {
-  position: absolute;
-  left: 12px;
-  top: 88px;
-  bottom: 240px;
-  transform: none;
+  position: relative;
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 8px;
-  border-radius: 18px;
+  border-radius: 16px;
   z-index: 5;
-  max-height: calc(100vh - 328px);
+  max-height: 100%;
   overflow-y: auto;
   scrollbar-width: none;
+  align-self: start;
 }
 .tool-rail::-webkit-scrollbar { display: none; height: 0; width: 0; }
 .tool-rail button {
@@ -169,33 +274,48 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .tool-rail small { font-size: 10px; color: var(--muted); }
 
 .build-bar {
-  position: absolute;
-  left: 92px;
-  bottom: 16px;
-  display: flex;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
   gap: 6px;
   align-items: stretch;
   padding: 8px;
-  border-radius: 14px;
-  z-index: 5;
-  flex-wrap: wrap;
-  max-width: min(860px, calc(100% - 420px));
+  border-radius: 16px;
+  z-index: 7;
+  overflow-x: auto;
+  overflow-y: auto;
+  max-width: 100%;
+  min-width: 0;
+  max-height: 220px;
+  scrollbar-width: thin;
 }
-.build-bar button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 148px; text-align: left; }
-.build-bar span, .build-bar small, .build-hint { color: var(--muted); font-size: 11px; }
+.build-bar button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+}
+.build-bar strong, .build-bar span { white-space: nowrap; }
+.build-bar span, .build-bar small, .build-hint { color: var(--muted); font-size: 11px; line-height: 1.2; }
+.build-hint { grid-column: 1 / -1; align-self: center; }
 
-.mission-card, .side-card, .alert-card, .action-card, .popover, .toast, .boot-card {
-  position: absolute;
+.mission-card, .side-card, .alert-card, .action-card, .popover, .toast, .boot-card, .inspector-card {
+  position: relative;
   z-index: 6;
   border-radius: 16px;
   padding: 12px 14px;
 }
 
-.mission-card { top: 98px; right: 12px; width: min(300px, calc(100% - 24px)); z-index: 6; }
+.mission-card { width: 100%; z-index: 6; }
+.mission-card.collapsed { padding-bottom: 10px; }
 .mission-card h2, .agent-card h3, .tile-card h3, .guide-card h2, .modal-card h2, .briefing-card h2 { margin: 0 0 6px; font-size: 15px; }
 .mission-card p, .agent-card p, .tile-card p, .guide-card p, .modal-card p { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
 .mission-card .done, .done { color: var(--leaf); }
-.mission-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mission-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .brief-reopen, .guide-card button, .agent-card button, .tile-card button {
   background: rgba(255, 255, 255, 0.06);
   color: var(--text);
@@ -209,10 +329,8 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .mission-bar.done .mission-bar-label { color: var(--leaf); }
 
 .guide-card {
-  position: absolute;
-  left: 92px;
-  top: 98px;
-  width: min(280px, calc(100% - 120px));
+  position: relative;
+  width: 100%;
   z-index: 6;
   border-radius: 16px;
   padding: 12px 14px;
@@ -220,16 +338,26 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .guide-card ol { margin: 0; padding-left: 18px; }
 .guide-card li { margin: 6px 0; }
 .guide-card li button { width: 100%; text-align: left; }
+.guide-card li.done button { color: var(--leaf); border-color: rgba(143, 191, 98, 0.45); }
 .guide-card.collapsed { width: auto; }
 
-.agent-card, .tile-card {
-  position: absolute;
-  z-index: 6;
-  border-radius: 16px;
-  padding: 12px 14px;
-  width: min(280px, calc(100% - 24px));
+.inspector-card {
+  position: relative;
+  margin-top: auto;
+  width: 100%;
+  max-height: min(460px, calc(100% - 8px));
+  overflow: auto;
 }
-.agent-card { right: 12px; bottom: 16px; }
+.inspector-section + .inspector-section {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.agent-card, .tile-card {
+  position: relative;
+  z-index: 6;
+  width: 100%;
+}
 .card-close {
   position: absolute;
   top: 8px;
@@ -249,15 +377,11 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .agent-card-head p { margin: 0 0 2px; }
 .inspector-portrait { width: 56px; height: 56px; }
 .agent-card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.tile-card { right: 304px; bottom: 16px; }
-.tile-card.solo { right: 12px; }
 .survey-card {
-  position: absolute;
-  left: 196px;
-  bottom: 16px;
+  position: relative;
   z-index: 6;
-  width: min(280px, calc(100% - 120px));
-  max-height: min(280px, calc(100vh - 220px));
+  width: 100%;
+  max-height: min(320px, 100%);
   overflow: auto;
   border-radius: 16px;
   padding: 12px 14px;
@@ -284,16 +408,13 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .bar span { display: block; height: 100%; background: linear-gradient(90deg, #7dbe62, #e0b15a); }
 
 .alert-card {
-  left: 50%;
-  top: 96px;
-  transform: translateX(-50%);
-  max-width: min(360px, calc(100% - 120px));
+  max-width: min(360px, 100%);
   font-size: 13px;
   z-index: 9;
 }
-.action-card { left: 50%; bottom: 78px; transform: translateX(-50%); display: flex; gap: 6px; }
+.action-card { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
 
-.popover { top: 98px; left: 92px; right: auto; width: 280px; display: flex; flex-direction: column; gap: 6px; z-index: 9; }
+.popover { width: min(280px, 100%); display: flex; flex-direction: column; gap: 6px; z-index: 9; }
 .audio label { display: grid; grid-template-columns: 1fr auto; gap: 4px; font-size: 12px; }
 .audio input[type="range"] { grid-column: 1 / -1; }
 
@@ -310,7 +431,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .choice { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; margin-top: 8px; text-align: left; }
 .choice span { color: var(--muted); font-size: 12px; }
 
-.toast { left: 50%; top: 96px; bottom: auto; transform: translateX(-50%); z-index: 9; }
+.toast { max-width: min(420px, 100%); z-index: 9; }
 .briefing-modal { background: rgba(4, 16, 18, 0.42); }
 .briefing-card {
   width: min(520px, 100%);
@@ -337,9 +458,10 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 }
 
 .minimap {
-  position: absolute;
-  left: 12px;
-  bottom: 16px;
+  position: relative;
+  grid-column: 1 / span 2;
+  grid-row: 2;
+  justify-self: start;
   z-index: 6;
   border-radius: 16px;
   padding: 8px;
@@ -359,17 +481,22 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 }
 .size-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
 .size-row button.on { background: rgba(224, 177, 90, 0.22); border-color: rgba(224, 177, 90, 0.55); }
-.boot-card { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.boot-card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .ico.people { background: #d8c48a; border-radius: 50%; }
 .stat-pop, .hq-panel {
-  position: absolute;
+  position: relative;
   z-index: 9;
   border-radius: 16px;
   padding: 12px 14px;
+  width: min(320px, 100%);
+}
+.hud-layer > .stat-pop {
+  position: absolute;
+  z-index: 12;
   width: min(320px, calc(100% - 24px));
 }
-.stat-pop { top: 92px; left: 92px; max-height: calc(100vh - 24px); overflow: auto; }
-.hq-panel { top: 92px; right: 12px; max-height: calc(100% - 108px); overflow: auto; width: min(400px, calc(100% - 24px)); }
+.stat-pop { max-height: min(420px, calc(100vh - 110px)); overflow: auto; }
+.hq-panel { width: 100%; flex: 1; max-height: 100%; overflow: auto; }
 .hq-row { display: grid; grid-template-columns: 48px 1fr auto; gap: 8px; align-items: start; margin: 5px 0; }
 .hq-portrait { width: 46px; height: 46px; }
 .hq-badges { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -413,32 +540,25 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 }
 
 @media (max-width: 860px) {
-  .top-bar { flex-wrap: wrap; max-height: none; row-gap: 4px; }
+  .top-bar { flex-wrap: wrap; height: auto; max-height: none; row-gap: 4px; overflow: visible; }
   .resource-row { flex: 1 0 100%; order: 4; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
   .brand { min-width: 0; order: 1; }
   .agent-row { order: 2; margin-left: auto; }
   .speed-row { order: 3; }
-  .mission-card { top: 188px; bottom: auto; right: 8px; width: min(220px, calc(100% - 86px)); }
-  .agent-card, .tile-card { left: 88px; right: 8px; width: auto; }
-  .tile-card { bottom: 168px; }
+  .hud-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .hud-left { grid-template-columns: 1fr; }
+  .hud-left.has-context { grid-template-columns: 1fr; }
+  .left-slot { grid-column: 1; }
   .tool-rail {
-    top: auto;
-    bottom: 16px;
-    left: 8px;
-    right: 8px;
-    transform: none;
     flex-direction: row;
     max-height: none;
     overflow-x: auto;
     overflow-y: hidden;
   }
   .tool-rail button { width: 52px; flex: 0 0 auto; }
-  .stat-pop { max-width: calc(100% - 24px); }
-  .guide-card { left: 12px; top: 132px; }
-  .alert-card, .toast { top: 176px; }
-  .popover { left: 12px; right: 12px; width: auto; top: 132px; }
+  .hud-right { order: 3; }
+  .stat-pop { max-width: 100%; }
+  .popover { width: 100%; }
   .agent-copy { display: none; }
-  .top-bar { overflow: visible; }
-  .minimap { left: auto; right: 8px; bottom: 150px; }
-  .build-bar { left: 72px; max-width: calc(100% - 84px); }
+  .minimap { width: 148px; }
 }

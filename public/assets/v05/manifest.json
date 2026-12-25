@@ -39,6 +39,16 @@
       "file": "portraits/ian-banwell.webp",
       "w": 192,
       "h": 192
+    },
+    "doug-hammer": {
+      "file": "portraits/doug-hammer.webp",
+      "w": 192,
+      "h": 192
+    },
+    "iain-mcneil": {
+      "file": "portraits/iain-mcneil.webp",
+      "w": 192,
+      "h": 192
     }
   },
   "minis": {
@@ -108,6 +118,24 @@
     "ian-banwell": {
       "file": "minis/ian-banwell.webp",
       "w": 95,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "doug-hammer": {
+      "file": "minis/doug-hammer.webp",
+      "w": 84,
+      "h": 180,
+      "anchor": [
+        0.5,
+        0.94
+      ]
+    },
+    "iain-mcneil": {
+      "file": "minis/iain-mcneil.webp",
+      "w": 85,
       "h": 180,
       "anchor": [
         0.5,

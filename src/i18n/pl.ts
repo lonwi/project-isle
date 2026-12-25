@@ -80,6 +80,12 @@ export const pl = {
   'guide.step3': 'Wybierz Billy’ego Tella i wyszkol wioskę.',
   'guide.collapse': 'Zwiń',
   'guide.expand': 'Kroki',
+  'slot.guide': 'Kroki',
+  'slot.survey': 'Zwiad',
+  'mission.collapse': 'Zwiń',
+  'mission.expand': 'Cele',
+  'hud.tab.agent': 'Agent',
+  'hud.tab.terrain': 'Teren',
 
   'hud.perCycle': 'na cykl',
   'overlay.default.short': 'Wyspa',
@@ -139,6 +145,8 @@ export const pl = {
   'agent.bio.emma-herby': 'Wysłanniczka-ekolożka: szkoli wieś w opiece nad lasem.',
   'agent.bio.dee-jarvis': 'Negocjatorka, która dobrze zatrudnia i twardo się targuje.',
   'agent.bio.ian-banwell': 'Brygadzista: szkoli ludzi i doprowadza robotę do końca.',
+  'agent.bio.doug-hammer': 'Budowniczy od ciężkiej roboty: młotek, pion i żadnych skrótów.',
+  'agent.bio.iain-mcneil': 'Wysłannik-przyrodnik: pilnuje fauny i rozmów z wyspą.',
 
   'task.explore': 'Zbadaj',
   'task.survey': 'Zbadaj teren',

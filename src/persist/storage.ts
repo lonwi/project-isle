@@ -11,6 +11,10 @@ export function loadLocal(): SimState | null {
   return deserializeState(raw)
 }
 
+export function clearLocal(): void {
+  localStorage.removeItem(GAME_CONFIG.saveKey)
+}
+
 export function exportSave(state: SimState): void {
   const blob = new Blob([serializeState(state)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)

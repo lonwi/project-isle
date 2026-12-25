@@ -30,6 +30,7 @@ export interface BuildPreview {
   kind: BuildingKind
   valid: boolean
   reason: string | null
+  costLabel?: string | null
 }
 
 export interface RenderUi {
@@ -119,6 +120,7 @@ export class GameRenderer {
   private destroyed = false
   private mapW: number = GAME_CONFIG.mapWidth
   private mapH: number = GAME_CONFIG.mapHeight
+  private elevations: number[] = []
   private focusedKey = ''
   private inputHandlers: [string, EventListenerOrEventListenerObject, AddEventListenerOptions | boolean | undefined][] = []
 
@@ -194,6 +196,7 @@ export class GameRenderer {
     this.time += dt
     this.mapW = state.width
     this.mapH = state.height
+    this.elevations = state.tiles.map((tile) => tile.elevation)
     const focusKey = `${state.seed}:${state.width}:${state.buildings.find((b) => b.kind === 'hq')?.x}`
     if (focusKey !== this.focusedKey) {
       this.focusStart(state)
@@ -254,6 +257,7 @@ export class GameRenderer {
     this.camera.tx = viewW / 2 - pos.sx * this.camera.tz
     this.camera.ty = viewH / 2 - pos.sy * this.camera.tz
     this.clampCamera()
+    this.snapCamera()
   }
 
   zoomToOverview(): void {
@@ -319,11 +323,12 @@ export class GameRenderer {
     const minY = Math.min(...corners.map((c) => c.sy)) - 6
     const maxY = Math.max(...corners.map((c) => c.sy)) + 6
     const zoom = this.camera.tz
-    const margin = 80
-    const left = viewW - margin - maxX * zoom
-    const right = margin - minX * zoom
-    const top = viewH - margin - maxY * zoom
-    const bottom = margin - minY * zoom
+    const padX = viewW / 2
+    const padY = viewH / 2
+    const left = padX - maxX * zoom
+    const right = padX - minX * zoom
+    const top = padY - maxY * zoom
+    const bottom = padY - minY * zoom
     this.camera.tx = Math.min(right, Math.max(left, this.camera.tx))
     this.camera.ty = Math.min(bottom, Math.max(top, this.camera.ty))
   }
@@ -415,10 +420,27 @@ export class GameRenderer {
     const wx = (px - this.camera.x) / this.camera.zoom
     const wy = (py - this.camera.y) / this.camera.zoom
     const iso = screenToIso(wx, wy)
-    const x = Math.round(iso.x)
-    const y = Math.round(iso.y)
-    if (x < 0 || y < 0 || x >= this.mapW || y >= this.mapH) return null
-    return { x, y }
+    const guessX = Math.round(iso.x)
+    const guessY = Math.round(iso.y)
+    let best: { x: number; y: number; depth: number; dist: number } | null = null
+    for (let y = guessY - 3; y <= guessY + 3; y++) {
+      for (let x = guessX - 3; x <= guessX + 3; x++) {
+        if (x < 0 || y < 0 || x >= this.mapW || y >= this.mapH) continue
+        const elevation = this.elevations[y * this.mapW + x] ?? 0
+        const pos = isoToScreen(x, y, elevation)
+        const dx = Math.abs(wx - pos.sx) / (TILE_W / 2)
+        const dy = Math.abs(wy - pos.sy) / (TILE_H / 2)
+        if (dx + dy > 1) continue
+        const depth = x + y
+        const dist = dx + dy
+        if (!best || depth > best.depth || (depth === best.depth && dist < best.dist)) {
+          best = { x, y, depth, dist }
+        }
+      }
+    }
+    if (best) return { x: best.x, y: best.y }
+    if (guessX < 0 || guessY < 0 || guessX >= this.mapW || guessY >= this.mapH) return null
+    return { x: guessX, y: guessY }
   }
 
   private syncGround(state: SimState): void {
@@ -1008,7 +1030,8 @@ export class GameRenderer {
       }
       const cost = BUILD_COST[preview.kind as keyof typeof BUILD_COST]
       const reason = preview.valid ? '' : ui.reasonLabel ? ` · ${ui.reasonLabel}` : ''
-      this.ghostLabel.text = cost ? `-${cost.emu} $ · ${cost.timber}${reason}` : reason
+      const costText = preview.costLabel ?? (cost ? `-${cost.emu} $ · ${cost.timber}` : '')
+      this.ghostLabel.text = costText ? `${costText}${reason}` : reason
       const badgeX = pos.sx + 26
       const badgeY = pos.sy - 42
       const badgeW = Math.max(78, this.ghostLabel.text.length * 7.4 + 16)

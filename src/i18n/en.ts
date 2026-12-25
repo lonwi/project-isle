@@ -82,6 +82,12 @@ export const en: Record<MessageKey, string> = {
   'guide.step3': 'Select Billy Tell and train the village.',
   'guide.collapse': 'Collapse',
   'guide.expand': 'Steps',
+  'slot.guide': 'Steps',
+  'slot.survey': 'Scout',
+  'mission.collapse': 'Collapse',
+  'mission.expand': 'Goals',
+  'hud.tab.agent': 'Agent',
+  'hud.tab.terrain': 'Terrain',
 
   'hud.perCycle': 'per cycle',
   'overlay.default.short': 'Island',
@@ -141,6 +147,8 @@ export const en: Record<MessageKey, string> = {
   'agent.bio.emma-herby': 'Ecology envoy who trains villages in forest care.',
   'agent.bio.dee-jarvis': 'Negotiator who hires well and bargains hard.',
   'agent.bio.ian-banwell': 'Crew lead who trains workers and finishes the job.',
+  'agent.bio.doug-hammer': 'Heavy-work builder: hammer, plumb line, and no shortcuts.',
+  'agent.bio.iain-mcneil': 'Naturalist envoy who watches the fauna and the island talks.',
 
   'task.explore': 'Explore',
   'task.survey': 'Survey land',

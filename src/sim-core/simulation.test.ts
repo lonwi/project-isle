@@ -421,7 +421,9 @@ describe('sim-core', () => {
     const hq = sim.getState().buildings.find((building) => building.kind === 'hq')!
     expect(sim.buildPlacement('sawmill', hq.x, hq.y)).toEqual({ valid: false, reason: 'build.reason.occupied' })
     const ocean = sim.getState().tiles.find((tile) => tile.kind === 'ocean')!
-    expect(sim.buildPlacement('logging_camp', ocean.x, ocean.y).reason).toBe('build.reason.forest')
+    expect(sim.buildPlacement('logging_camp', ocean.x, ocean.y).reason).toBe('build.reason.terrain')
+    const barrenGrass = sim.getState().tiles.find((tile) => tile.kind === 'grass' && nearbyTimber(sim.getState(), tile.x, tile.y) === 0 && !sim.getState().buildings.some((building) => building.x === tile.x && building.y === tile.y))
+    if (barrenGrass) expect(sim.buildPlacement('logging_camp', barrenGrass.x, barrenGrass.y).reason).toBe('build.reason.forest')
     const site = findBuildTile(sim, 'sawmill')
     expect(sim.buildPlacement('sawmill', site.x, site.y).valid).toBe(true)
     const jungle = sim.getState().tiles.find((tile) => tile.kind === 'jungle' && !tile.surveyed)!
