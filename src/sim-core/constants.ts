@@ -6,8 +6,8 @@ export const MAP_H = GAME_CONFIG.mapHeight
 export const TICK_MS = GAME_CONFIG.tickMs
 export const CYCLE_TICKS = GAME_CONFIG.cycleTicks
 export const MAX_QUEUE = GAME_CONFIG.maxQueue
-export const SAVE_VERSION = 4
-export const PREVIOUS_SAVE_VERSION = 3
+export const SAVE_VERSION = 5
+export const PREVIOUS_SAVE_VERSION = 4
 export const LEGACY_SAVE_VERSION = 1
 export const TERRAIN_CHUNK = 16
 export const MAX_STAFF = 10
@@ -67,6 +67,8 @@ export const TASK_TICKS = {
   build_trust: 12,
   negotiate_grant: 18,
   resolve_crisis: 16,
+  manage_poi: 14,
+  restore_poi: 36,
   move: 2,
 } as const
 
