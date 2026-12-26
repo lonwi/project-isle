@@ -1593,10 +1593,10 @@ export function GameApp() {
                 <p className="muted">{t('event.window', { n: hud.sim.islandEvent.cyclesLeft })}</p>
                 <div className="story-choices">
                   {([
-                    ['engineer', 'builder', 'event.send_engineer', 'event.send_engineer.sub', 'event.badge.engineer'],
-                    ['diplomat', 'envoy', 'event.send_diplomat', 'event.send_diplomat.sub', 'event.badge.diplomat'],
-                    ['scout', 'scout', 'event.send_scout', 'event.send_scout.sub', 'event.badge.scout'],
-                    ['budget', null, 'event.budget', 'event.budget.sub', 'event.badge.budget'],
+                    ['engineer', 'builder', 'event.send_engineer', `event.${hud.sim.islandEvent.kind}.send_engineer.sub`, 'event.badge.engineer'],
+                    ['diplomat', 'envoy', 'event.send_diplomat', `event.${hud.sim.islandEvent.kind}.send_diplomat.sub`, 'event.badge.diplomat'],
+                    ['scout', 'scout', 'event.send_scout', `event.${hud.sim.islandEvent.kind}.send_scout.sub`, 'event.badge.scout'],
+                    ['budget', null, 'event.budget', `event.${hud.sim.islandEvent.kind}.budget.sub`, 'event.badge.budget'],
                   ] as const).map(([action, role, title, sub, badge]) => {
                     const reason =
                       action === 'budget' && hud.sim.emu < 40
@@ -1613,7 +1613,7 @@ export function GameApp() {
                         onClick={() => respondEvent(action)}
                       >
                         <strong>{t(title)}</strong>
-                        <span>{t(sub)}</span>
+                        <span>{t(sub as MessageKey)}</span>
                         <em>{t(badge)}</em>
                         {reason && <small className="reason">{reason}</small>}
                       </button>
