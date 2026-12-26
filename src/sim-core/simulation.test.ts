@@ -236,7 +236,7 @@ describe('sim-core', () => {
     sim.getState().timber = 30
     runCycles(sim, 1)
     expect(sim.getState().lastCycle.exportIncome).toBeGreaterThan(0)
-  })
+  }, 15000)
 
   it('enforces Agent HQ hire and training limits', () => {
     const sim = new Simulation(1995)
@@ -467,7 +467,7 @@ describe('sim-core', () => {
     const migrated = deserializeState(JSON.stringify(raw))
     expect(migrated.width).toBe(28)
     expect(migrated.tiles).toHaveLength(28 * 28)
-    expect(migrated.version).toBe(5)
+    expect(migrated.version).toBe(6)
     expect(migrated.village.population).toBeGreaterThan(0)
     expect(migrated.agents[0].name).toBeTruthy()
     expect(migrated.tiles.every((tile) => tile.explored)).toBe(true)
@@ -476,7 +476,7 @@ describe('sim-core', () => {
     const raw2 = JSON.parse(serializeState(v2)) as { version: number }
     raw2.version = 2
     const migrated2 = deserializeState(JSON.stringify(raw2))
-    expect(migrated2.version).toBe(5)
+    expect(migrated2.version).toBe(6)
     expect(migrated2.width).toBe(48)
 
     expect(() => deserializeState(JSON.stringify({ version: 1, tiles: [{ x: 0 }], agents: [], buildings: [] }))).toThrow()

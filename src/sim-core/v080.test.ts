@@ -76,8 +76,8 @@ describe('v0.8 fog, POIs, and events', () => {
 
     sim.getState().emu = 400
     expect(sim.setPoiRegime(poi.x, poi.y, 'eco_tourism').ok).toBe(true)
-    const envoy = sim.getState().agents.find((agent) => agent.role === 'envoy')!
-    finishAgent(sim, envoy.id)
+    const crew = sim.getState().agents.find((agent) => agent.tasks.some((task) => task.kind === 'manage_poi'))!
+    finishAgent(sim, crew.id)
     expect(sim.getState().pois.find((item) => item.id === poi.id)?.phase).toBe('eco_tourism')
     const bio = sim.getState().biodiversity
     runCycles(sim, 1)

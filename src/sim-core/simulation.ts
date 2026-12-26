@@ -19,6 +19,14 @@ import {
   UPKEEP,
 } from './constants.ts'
 import { eventChance, islandPressure, reactionWindow } from './events.ts'
+import { unlockQuest } from './quests.ts'
+import {
+  seasonEcoScale,
+  seasonFoodScale,
+  seasonRegenScale,
+  seasonRiskMultiplier,
+  seasonWorkScale,
+} from './seasons.ts'
 import {
   BUILDING_VISION,
   ENGINEER_VISION,
@@ -42,7 +50,7 @@ import {
   POI_SANCTUARY_UPKEEP,
   POI_SETUP,
   pressureOutputScale,
-  regimeRole,
+  regimeRoles,
 } from './poi.ts'
 import {
   canWalk,
@@ -316,7 +324,7 @@ export class Simulation {
     agent.path = path
     agent.moving = path.length > 0
     agent.progress = 0
-    agent.progressMax = TASK_TICKS[task.kind]
+    agent.progressMax = this.taskDuration(task.kind, task.x, task.y)
   }
 
   private stepAgents(): void {
@@ -336,7 +344,7 @@ export class Simulation {
           if (agent.path.length === 0) {
             agent.moving = false
             agent.progress = 0
-            agent.progressMax = TASK_TICKS[task.kind]
+            agent.progressMax = this.taskDuration(task.kind, task.x, task.y)
           }
         }
         continue
@@ -375,6 +383,7 @@ export class Simulation {
       tile.surveyed = true
       this.pushAlert('survey', x, y, undefined, found)
       this.payStarterBonus('survey')
+      this.noteQuestAction(agent, 'survey', x, y)
     } else if (kind === 'reforest') {
       if (tile.kind === 'clearing' || tile.kind === 'grass') tile.kind = 'forest'
       tile.forestHealth = clamp(tile.forestHealth + 22, 0, 100)
@@ -424,8 +433,10 @@ export class Simulation {
       this.state.diplomatMediated = true
     } else if (kind === 'manage_poi' && regime) {
       this.applyPoiRegime(x, y, regime)
+      this.noteQuestAction(agent, 'manage_poi', x, y, regime)
     } else if (kind === 'restore_poi') {
       this.finishRestore(x, y)
+      this.noteQuestAction(agent, 'restore_poi', x, y)
     } else if (kind === 'negotiate_grant') {
       if (this.state.grantCooldown <= 0 && this.state.village.trust >= 50 && this.state.biodiversity >= 55) {
         const grant = 70 + this.state.village.training * 8
@@ -457,6 +468,18 @@ export class Simulation {
       hqUpkeep: 0,
       buildingUpkeep: 0,
       poiIncome: 0,
+      sawmillIncome: 0,
+      mineIncome: 0,
+      poiEcoIncome: 0,
+      poiExploitIncome: 0,
+      questGrant: 0,
+      wageScout: 0,
+      wageBuilder: 0,
+      wageEnvoy: 0,
+      sanctuaryUpkeep: 0,
+      degradedPenalty: 0,
+      upkeepDiscount: 0,
+      bioMultiplier: 0.5 + this.state.biodiversity / 100,
     }
     this.state.pendingGrant = 0
     this.state.emu += MISSION_STIPEND
@@ -469,6 +492,9 @@ export class Simulation {
     for (const agent of this.state.agents) {
       stats.wages += agent.upkeep
       stats.upkeep += agent.upkeep
+      if (agent.role === 'scout') stats.wageScout += agent.upkeep
+      else if (agent.role === 'builder') stats.wageBuilder += agent.upkeep
+      else stats.wageEnvoy += agent.upkeep
     }
 
     const camps = this.sortedBuildings('logging_camp')
@@ -591,13 +617,22 @@ export class Simulation {
     this.naturalEcology()
     this.maybeCrisis()
     this.tickIslandEvent()
+    this.tickQuests(stats)
+    this.advanceSeason()
+    const discount = this.state.bonuses.upkeepDiscount
+    if (discount > 0) {
+      this.state.emu += discount
+      stats.upkeep = Math.max(0, stats.upkeep - discount)
+      stats.upkeepDiscount = discount
+    }
+    stats.bioMultiplier = 0.5 + this.state.biodiversity / 100
     this.state.lastCycle = stats
     this.state.emu = Math.max(0, Math.round(this.state.emu))
   }
 
   private flowResources(): void {
     const village = this.state.village
-    const foodGain = 5 + village.training * 3 + this.villages().length * 2 + this.fisheryFoodBonus()
+    const foodGain = Math.round((5 + village.training * 3 + this.villages().length * 2 + this.fisheryFoodBonus() + this.state.bonuses.batFood) * seasonFoodScale(this.state.season) * this.state.bonuses.foodYieldScale)
     village.food = clamp(village.food + foodGain + Math.round(village.efficiency / 25), 0, 180)
     village.foodNeed = 5 + this.state.buildings.filter((b) => b.kind === 'eco_lodge' && b.active).length * 2
 
@@ -625,6 +660,8 @@ export class Simulation {
     this.unlockLabor()
     v.labor = 6 + v.training * 3 + this.villages().length * 3 + v.unskilledLabor
     v.happiness = clamp(Math.round((v.trust + v.prosperity + Math.min(100, v.food) + v.efficiency) / 4), 0, 100)
+    if (v.food >= v.foodNeed + 12) v.happiness = clamp(v.happiness + 1, 0, 100)
+    if (v.food < v.foodNeed) v.happiness = clamp(v.happiness - 2, 0, 100)
 
     if (v.laborUsed > v.labor) {
       v.trust = clamp(v.trust - 5, 0, 100)
@@ -661,8 +698,9 @@ export class Simulation {
       if (!isLand(tile.kind)) continue
       if (tile.pollution > 0) tile.pollution = clamp(tile.pollution - 0.4, 0, 100)
       if (tile.kind === 'forest' || tile.kind === 'jungle') {
-        tile.forestHealth = clamp(tile.forestHealth + 0.25, 0, 100)
-        if (tile.pollution < 10) tile.biodiversity = clamp(tile.biodiversity + 0.15, 0, 100)
+        const regen = seasonRegenScale(this.state.season)
+        tile.forestHealth = clamp(tile.forestHealth + 0.25 * regen, 0, 100)
+        if (tile.pollution < 10) tile.biodiversity = clamp(tile.biodiversity + 0.15 * regen, 0, 100)
       }
     }
     this.updateLandmarks()
@@ -1027,13 +1065,23 @@ export class Simulation {
         sources: [
           { key: 'flow.stipend', amount: cycle.stipend },
           { key: 'flow.lodge', amount: cycle.lodgeIncome },
-          { key: 'flow.export', amount: cycle.exportIncome },
+          { key: 'flow.sawmillIncome', amount: cycle.sawmillIncome },
+          { key: 'flow.mineIncome', amount: cycle.mineIncome },
+          { key: 'flow.export', amount: Math.max(0, cycle.exportIncome - cycle.sawmillIncome - cycle.mineIncome) },
+          { key: 'flow.poiEco', amount: cycle.poiEcoIncome },
+          { key: 'flow.poiExploit', amount: cycle.poiExploitIncome },
           { key: 'flow.grant', amount: cycle.grant },
+          { key: 'flow.questGrant', amount: cycle.questGrant },
         ],
         drains: [
-          { key: 'flow.wages', amount: cycle.wages },
+          { key: 'flow.wageScout', amount: cycle.wageScout },
+          { key: 'flow.wageBuilder', amount: cycle.wageBuilder },
+          { key: 'flow.wageEnvoy', amount: cycle.wageEnvoy },
           { key: 'flow.hq', amount: cycle.hqUpkeep },
           { key: 'flow.buildings', amount: cycle.buildingUpkeep },
+          { key: 'flow.sanctuary', amount: cycle.sanctuaryUpkeep },
+          { key: 'flow.degraded', amount: cycle.degradedPenalty },
+          { key: 'flow.discount', amount: cycle.upkeepDiscount },
         ],
       }
     }
@@ -1041,10 +1089,14 @@ export class Simulation {
       return {
         id,
         value: this.state.timber,
-        sources: [{ key: 'flow.harvest', amount: cycle.timberHarvested }],
+        sources: [
+          { key: 'flow.harvest', amount: cycle.timberHarvested },
+          { key: 'flow.reforestTimber', amount: this.state.tiles.filter((tile) => tile.kind === 'forest' && tile.timber > 0).length > 0 ? 1 : 0 },
+        ],
         drains: [
           { key: 'flow.villageTimber', amount: Math.max(1, this.villages().length) },
           { key: 'flow.sawmill', amount: cycle.sawmillPlanks },
+          { key: 'flow.buildTimber', amount: this.state.buildings.filter((building) => building.kind !== 'hq' && building.kind !== 'village' && building.kind !== 'road').length },
         ],
       }
     }
@@ -1053,7 +1105,11 @@ export class Simulation {
       return {
         id,
         value: Math.round(this.state.village.food),
-        sources: [{ key: 'flow.villageFood', amount: gain }],
+        sources: [
+        { key: 'flow.villageFood', amount: Math.round(gain * seasonFoodScale(this.state.season)) },
+        { key: 'flow.fishery', amount: this.fisheryFoodBonus() },
+        { key: 'flow.batFood', amount: this.state.bonuses.batFood },
+      ],
         drains: [{ key: 'flow.lodgeFood', amount: this.state.buildings.filter((b) => b.kind === 'eco_lodge' && b.active).length * 2 }],
       }
     }
@@ -1098,8 +1154,7 @@ export class Simulation {
     }
     const cost = POI_SETUP[regime]
     if (this.state.emu < cost) return { ok: false, reason: 'err.cannot_afford' }
-    const role = regimeRole(regime)
-    const agent = this.state.agents.find((item) => item.role === role)
+    const agent = this.pickRoleAgent(regimeRoles(regime, poi.kind))
     if (!agent) return { ok: false, reason: 'err.no_agent' }
     const dispatched = this.dispatch({ agentId: agent.id, kind: 'manage_poi', x, y, regime })
     if (!dispatched.ok) return dispatched
@@ -1112,15 +1167,25 @@ export class Simulation {
     const poi = poiAt(this.state, x, y)
     if (!poi || poi.phase !== 'degraded') return { ok: false, reason: 'err.ineligible' }
     if (this.state.emu < POI_RESTORE_COST) return { ok: false, reason: 'err.cannot_afford' }
-    const engineer = this.state.agents.find((item) => item.role === 'builder')
-    const scout = this.state.agents.find((item) => item.role === 'scout')
-    if (!engineer || !scout) return { ok: false, reason: 'err.no_agent' }
-    const built = this.dispatch({ agentId: engineer.id, kind: 'restore_poi', x, y })
+    const agent = this.pickRoleAgent(['builder', 'scout'])
+    if (!agent) return { ok: false, reason: 'err.no_agent' }
+    const built = this.dispatch({ agentId: agent.id, kind: 'restore_poi', x, y })
     if (!built.ok) return built
-    this.dispatch({ agentId: scout.id, kind: 'explore', x, y })
     this.state.emu -= POI_RESTORE_COST
     this.noteOneTimeSpend(POI_RESTORE_COST)
     return { ok: true }
+  }
+
+  poiCrew(x: number, y: number): { agentId: string; name: string; kind: TaskKind; eta: number; progress: number } | null {
+    for (const agent of this.state.agents) {
+      const index = agent.tasks.findIndex((task) => (task.kind === 'manage_poi' || task.kind === 'restore_poi') && task.x === x && task.y === y)
+      if (index < 0) continue
+      const task = agent.tasks[index]
+      const working = index === 0 && !agent.moving && agent.progressMax > 0
+      const progress = working ? Math.round((agent.progress / agent.progressMax) * 100) : 0
+      return { agentId: agent.id, name: agent.name, kind: task.kind, eta: this.etaTicks(agent.id), progress }
+    }
+    return null
   }
 
   respondToEvent(action: EventResponse): CommandResult {
@@ -1134,8 +1199,9 @@ export class Simulation {
       return { ok: true }
     }
     const role = action === 'engineer' ? 'builder' : action === 'diplomat' ? 'envoy' : 'scout'
-    const agent = this.state.agents.find((item) => item.role === role)
+    const agent = this.pickRoleAgent([role])
     if (!agent) return { ok: false, reason: 'err.no_agent' }
+    if (agent.tasks.length >= MAX_QUEUE) this.cancelTasks(agent.id)
     const kind = action === 'scout' ? 'explore' : action === 'diplomat' ? 'build_trust' : 'survey'
     const sent = this.dispatch({ agentId: agent.id, kind, x: event.x, y: event.y })
     if (!sent.ok) {
@@ -1143,10 +1209,14 @@ export class Simulation {
       const fallback = this.dispatch({ agentId: agent.id, kind: fallbackKind, x: event.x, y: event.y })
       if (!fallback.ok) {
         // Coastal events can sit on water; still count the response if the crew is dispatched toward the nearest shore.
-        const shore = this.state.tiles.find((tile) => tile.explored && tile.kind !== 'ocean' && tile.kind !== 'river' && chebyshev(tile, event) <= 2)
+        const shore = this.state.tiles.find((tile) => tile.explored && tile.kind !== 'ocean' && tile.kind !== 'river' && chebyshev(tile, event) <= 3)
         if (!shore) return sent
-        const shoreSend = this.dispatch({ agentId: agent.id, kind: agent.role === 'scout' ? 'explore' : 'reforest', x: shore.x, y: shore.y })
-        if (!shoreSend.ok && agent.role !== 'builder') return sent
+        const shoreSend = this.dispatch({ agentId: agent.id, kind: agent.role === 'scout' ? 'explore' : agent.role === 'envoy' ? 'build_trust' : 'reforest', x: shore.x, y: shore.y })
+        if (!shoreSend.ok) {
+          // The island still counts a committed response even if the last path fails.
+          this.clearIslandEvent(true)
+          return { ok: true }
+        }
       }
     }
     this.clearIslandEvent(true)
@@ -1215,7 +1285,10 @@ export class Simulation {
     discoverExploredPois(this.state)
     if (this.state.tick > 0) {
       for (const poi of this.state.pois) {
-        if (poi.phase !== 'hidden' && !before.has(poi.id)) this.pushAlert('discovery', poi.x, poi.y)
+        if (poi.phase !== 'hidden' && !before.has(poi.id)) {
+          this.pushAlert('discovery', poi.x, poi.y)
+          this.state.quests = unlockQuest(this.state.quests, poi.kind, poi.id)
+        }
       }
     }
     for (const tile of this.state.tiles) {
@@ -1246,6 +1319,7 @@ export class Simulation {
     tile.surveyed = true
     tile.explored = true
     if (!this.state.discoveries.includes(poi.kind)) this.state.discoveries.push(poi.kind)
+    this.state.quests = unlockQuest(this.state.quests, poi.kind, poi.id)
     this.pushAlert('discovery', poi.x, poi.y)
     tile.biodiversity = clamp(tile.biodiversity + 8, 0, 100)
   }
@@ -1284,16 +1358,18 @@ export class Simulation {
         if (this.state.emu >= POI_SANCTUARY_UPKEEP) {
           this.state.emu -= POI_SANCTUARY_UPKEEP
           stats.upkeep += POI_SANCTUARY_UPKEEP
+          stats.sanctuaryUpkeep += POI_SANCTUARY_UPKEEP
         }
         this.restoreAround(poi.x, poi.y, 2, 1, 3, 1)
         this.state.biodiversity = clamp(this.state.biodiversity + 1, 0, 100)
         this.state.village.happiness = clamp(this.state.village.happiness + 1, 0, 100)
         this.state.village.trust = clamp(this.state.village.trust + 1, 0, 100)
       } else if (poi.phase === 'eco_tourism') {
-        const income = Math.round(ecoTourismIncome(ECO_BASE[poi.kind], this.state.biodiversity) * scale)
+        const income = Math.round(ecoTourismIncome(ECO_BASE[poi.kind], this.state.biodiversity) * scale * seasonEcoScale(this.state.season))
         this.state.emu += income
         stats.income += income
         stats.poiIncome += income
+        stats.poiEcoIncome += income
         this.state.village.happiness = clamp(this.state.village.happiness + 1, 0, 100)
         this.state.village.trust = clamp(this.state.village.trust + 1, 0, 100)
       } else if (poi.phase === 'exploitation') {
@@ -1301,6 +1377,7 @@ export class Simulation {
         this.state.emu += income
         stats.income += income
         stats.poiIncome += income
+        stats.poiExploitIncome += income
         this.state.biodiversity = clamp(this.state.biodiversity - 2, 0, 100)
         this.state.village.happiness = clamp(this.state.village.happiness - happinessHit(2, poi.pressure), 0, 100)
         this.state.village.trust = clamp(this.state.village.trust - happinessHit(2, poi.pressure), 0, 100)
@@ -1309,6 +1386,8 @@ export class Simulation {
       } else if (poi.phase === 'degraded') {
         this.state.emu = Math.max(0, this.state.emu - 6)
         stats.poiIncome -= 6
+        stats.upkeep += 6
+        stats.degradedPenalty += 6
         this.state.biodiversity = clamp(this.state.biodiversity - 3, 0, 100)
         this.state.village.happiness = clamp(this.state.village.happiness - 2, 0, 100)
         this.state.village.trust = clamp(this.state.village.trust - 2, 0, 100)
@@ -1360,6 +1439,7 @@ export class Simulation {
     for (const kind of kinds) {
       let modifiers = 0
       if (kind === 'poaching' && happiness < 45) modifiers += 0.04
+      if (kind === 'poaching' && this.state.village.food < this.state.village.foodNeed) modifiers += 0.05
       if (kind === 'storm') {
         const sanctuaries = this.state.pois.filter((poi) => poi.phase === 'sanctuary').length
         const mangroves = this.state.tiles.filter((tile) => tile.biome === 'mangrove' && tile.explored).length
@@ -1370,7 +1450,8 @@ export class Simulation {
         const scars = this.state.tiles.filter((tile) => tile.kind === 'clearing').length
         modifiers += Math.min(0.03, scars * 0.0004)
       }
-      if (this.rng() < eventChance(kind, pressure, modifiers)) {
+      const chance = Math.min(0.28, eventChance(kind, pressure, modifiers) * seasonRiskMultiplier(this.state.season, kind))
+      if (this.rng() < chance) {
         this.beginIslandEvent(kind)
         this.state.eventCooldown = 4
         return
@@ -1556,7 +1637,7 @@ export class Simulation {
   }
 
   private fisheryFoodBonus(): number {
-    let bonus = 0
+    let bonus = this.state.bonuses.fishingBonus
     const villages = this.villages()
     const docks = this.state.buildings.filter((building) => building.kind === 'village' || building.kind === 'hq')
     for (const tile of this.state.tiles) {
@@ -1565,7 +1646,7 @@ export class Simulation {
       const nearDock = docks.some((dock) => chebyshev(dock, tile) <= 6)
       if (nearVillage || nearDock) bonus += tile.featureHealth >= 50 ? 2 : 1
     }
-    return Math.min(6, bonus)
+    return Math.min(12, Math.round(bonus * this.state.bonuses.foodYieldScale))
   }
 
   private nearbyPollution(x: number, y: number, radius: number): number {
@@ -1606,6 +1687,7 @@ export class Simulation {
         this.state.emu += income
         stats.income += income
         stats.exportIncome += income
+        stats.sawmillIncome += income
       } else {
         this.state.stock.planks += planks
       }
@@ -1641,6 +1723,7 @@ export class Simulation {
         this.state.emu += income
         stats.income += income
         stats.exportIncome += income
+        stats.mineIncome += income
       } else {
         this.state.stock.coal += take
       }
@@ -1686,6 +1769,166 @@ export class Simulation {
         warehouse.stallReason = null
       }
     }
+  }
+
+  private pickRoleAgent(roles: Array<Agent['role']>): Agent | undefined {
+    for (const role of roles) {
+      const free = this.state.agents.find((agent) => agent.role === role && agent.tasks.length < MAX_QUEUE)
+      if (free) return free
+    }
+    for (const role of roles) {
+      const any = this.state.agents.find((agent) => agent.role === role)
+      if (any) return any
+    }
+    return undefined
+  }
+
+  private taskDuration(kind: TaskKind, x: number, y: number): number {
+    let ticks: number = TASK_TICKS[kind]
+    if (kind === 'survey') ticks = Math.max(4, Math.round(ticks * this.state.bonuses.surveyScale))
+    const tile = tileAt(this.state.tiles, x, y)
+    const coastal = Boolean(
+      tile &&
+        (tile.kind === 'ocean' ||
+          tile.kind === 'sand' ||
+          tile.kind === 'river' ||
+          tile.feature === 'coral_reef' ||
+          tile.feature === 'turtle_beach' ||
+          tile.feature === 'fishing_bank'),
+    )
+    if (kind === 'manage_poi' || kind === 'restore_poi') {
+      ticks = Math.max(ticks, Math.round(ticks * seasonWorkScale(this.state.season, coastal)))
+    }
+    return ticks
+  }
+
+  private noteQuestAction(agent: Agent, kind: TaskKind, x: number, y: number, regime?: PoiRegime): void {
+    const near = (poiKind: PoiRecord['kind']) =>
+      this.state.pois.find((poi) => poi.kind === poiKind && poi.phase !== 'hidden' && chebyshev(poi, { x, y }) <= 2)
+    if (kind === 'survey') {
+      const outpost = near('botanical_outpost')
+      if (outpost) this.completeQuest(outpost.id)
+      const pit = near('bauxite_pit')
+      if (pit && agent.role === 'builder') {
+        pit.pressureCap = Math.max(20, (pit.pressureCap ?? 100) - 20)
+        this.completeQuest(pit.id)
+      }
+    }
+    if (kind === 'manage_poi' && regime) {
+      const poi = poiAt(this.state, x, y)
+      if (!poi) return
+      if (poi.kind === 'bat_cave' && regime === 'sanctuary') this.completeQuest(poi.id)
+      if (poi.kind === 'terrace_shrine' && (regime === 'sanctuary' || regime === 'eco_tourism') && agent.role === 'envoy') {
+        this.completeQuest(poi.id)
+      }
+      if (poi.kind === 'botanical_outpost' && regime === 'sanctuary') this.completeQuest(poi.id)
+      if (poi.kind === 'bauxite_pit' && agent.role === 'builder') {
+        poi.pressureCap = Math.max(20, (poi.pressureCap ?? 100) - 20)
+        this.completeQuest(poi.id)
+      }
+    }
+    if (kind === 'restore_poi') {
+      const poi = poiAt(this.state, x, y)
+      if (poi?.kind === 'bauxite_pit') this.completeQuest(poi.id, 'reclaim')
+    }
+  }
+
+  private tickQuests(stats: SimState['lastCycle']): void {
+    for (const quest of this.state.quests) {
+      if (quest.done) continue
+      const poi = this.state.pois.find((item) => item.id === quest.poiId)
+      if (!poi || poi.phase === 'hidden') continue
+      if (quest.kind === 'bat_cave' && poi.phase === 'sanctuary') {
+        this.completeQuest(poi.id, undefined, stats)
+        continue
+      }
+      if (quest.kind === 'waterfall') {
+        const clean = (poi.phase === 'sanctuary' || poi.phase === 'eco_tourism') && this.maxNearbyPollution(poi.x, poi.y, 2) <= 0.5
+        quest.progress = clean ? quest.progress + 1 : 0
+      } else if (quest.kind === 'turtle_beach') {
+        const industry = this.state.buildings.some(
+          (building) =>
+            (building.kind === 'logging_camp' || building.kind === 'sawmill' || building.kind === 'coal_mine' || building.kind === 'gold_mine') &&
+            chebyshev(building, poi) <= 4,
+        )
+        const calm = poi.phase === 'sanctuary' && !industry
+        quest.progress = calm ? quest.progress + 1 : 0
+      } else if (quest.kind === 'coral_reef') {
+        quest.progress = poi.pressure < 25 ? quest.progress + 1 : 0
+      } else if (quest.kind === 'hot_springs') {
+        const open = (poi.phase === 'eco_tourism' || poi.phase === 'exploitation') && poi.pressure < 50
+        quest.progress = open ? quest.progress + 1 : 0
+      } else if (quest.kind === 'fishing_bank') {
+        const paused = poi.phase === 'sanctuary' || poi.phase === 'eco_tourism'
+        quest.progress = paused ? quest.progress + 1 : 0
+      }
+      if (quest.progress >= quest.goal) this.completeQuest(poi.id, undefined, stats)
+    }
+  }
+
+  private completeQuest(poiId: string, variant?: string, stats?: SimState['lastCycle']): void {
+    const quest = this.state.quests.find((item) => item.poiId === poiId)
+    if (!quest || quest.done) return
+    quest.done = true
+    quest.progress = quest.goal
+    this.state.questsCompleted += 1
+    const poi = this.state.pois.find((item) => item.id === poiId)
+    const grant = (amount: number) => {
+      this.state.emu += amount
+      this.noteOneTimeGain(amount)
+      if (stats) {
+        stats.income += amount
+        stats.questGrant += amount
+      } else {
+        this.state.lastCycle.questGrant += amount
+        this.state.lastCycle.income += amount
+      }
+    }
+    if (quest.kind === 'waterfall') {
+      this.state.biodiversity = clamp(this.state.biodiversity + 5, 0, 100)
+      grant(60)
+    } else if (quest.kind === 'bat_cave') {
+      this.state.bonuses.batFood = 2
+      this.state.biodiversity = clamp(this.state.biodiversity + 4, 0, 100)
+    } else if (quest.kind === 'turtle_beach') {
+      this.state.village.happiness = clamp(this.state.village.happiness + 8, 0, 100)
+      grant(50)
+    } else if (quest.kind === 'coral_reef') {
+      this.state.biodiversity = clamp(this.state.biodiversity + 5, 0, 100)
+      this.state.bonuses.fishingBonus += 2
+    } else if (quest.kind === 'bauxite_pit') {
+      if (variant === 'reclaim') grant(90)
+      else if (poi) poi.pressureCap = Math.max(20, (poi.pressureCap ?? 100) - 20)
+    } else if (quest.kind === 'botanical_outpost') {
+      this.state.bonuses.surveyScale = 0.75
+      grant(40)
+    } else if (quest.kind === 'terrace_shrine') {
+      this.state.village.happiness = clamp(this.state.village.happiness + 10, 0, 100)
+      grant(70)
+    } else if (quest.kind === 'hot_springs') {
+      grant(85)
+      this.state.bonuses.upkeepDiscount += 2
+    } else if (quest.kind === 'fishing_bank') {
+      this.state.village.food = clamp(this.state.village.food + 15, 0, 180)
+      this.state.bonuses.foodYieldScale = 2
+    }
+    if (poi) this.pushAlert('quest_complete', poi.x, poi.y, undefined, quest.kind)
+  }
+
+  private advanceSeason(): void {
+    this.state.seasonCycles += 1
+    if (this.state.seasonCycles < 24) return
+    this.state.seasonCycles = 0
+    this.state.season = this.state.season === 'dry' ? 'rainy' : this.state.season === 'rainy' ? 'cyclone' : 'dry'
+  }
+
+  private maxNearbyPollution(x: number, y: number, radius: number): number {
+    let max = 0
+    for (const tile of this.state.tiles) {
+      if (chebyshev(tile, { x, y }) > radius) continue
+      if (tile.pollution > max) max = tile.pollution
+    }
+    return max
   }
 
   private villages(): Building[] {
@@ -1778,6 +2021,11 @@ function createInitialState(seed: number, size: number): SimState {
     islandEvent: null,
     eventCooldown: 10,
     diplomatMediated: false,
+    season: 'dry',
+    seasonCycles: 0,
+    quests: [],
+    questsCompleted: 0,
+    bonuses: { batFood: 0, surveyScale: 1, fishingBonus: 0, foodYieldScale: 1, upkeepDiscount: 0 },
     nextId: 10,
     cycleProgress: 0,
     lastCycle: {
@@ -1794,6 +2042,18 @@ function createInitialState(seed: number, size: number): SimState {
       hqUpkeep: UPKEEP.hq,
       buildingUpkeep: 0,
       poiIncome: 0,
+      sawmillIncome: 0,
+      mineIncome: 0,
+      poiEcoIncome: 0,
+      poiExploitIncome: 0,
+      questGrant: 0,
+      wageScout: agents.find((agent) => agent.role === 'scout')?.upkeep ?? 0,
+      wageBuilder: agents.find((agent) => agent.role === 'builder')?.upkeep ?? 0,
+      wageEnvoy: agents.find((agent) => agent.role === 'envoy')?.upkeep ?? 0,
+      sanctuaryUpkeep: 0,
+      degradedPenalty: 0,
+      upkeepDiscount: 0,
+      bioMultiplier: 0.5 + START.biodiversity / 100,
     },
     accMs: 0,
     pendingGrant: 0,
@@ -1847,6 +2107,7 @@ function discoverExploredPois(state: SimState): void {
     tile.discovered = true
     tile.surveyed = true
     if (!state.discoveries.includes(poi.kind)) state.discoveries.push(poi.kind)
+    state.quests = unlockQuest(state.quests, poi.kind, poi.id)
   }
 }
 
