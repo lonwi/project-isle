@@ -70,6 +70,7 @@ export type DiscoveryId = HiddenSiteId | PoiKind
 export type PoiPhase = 'hidden' | 'discovered' | 'sanctuary' | 'eco_tourism' | 'exploitation' | 'degraded'
 export type PoiRegime = 'sanctuary' | 'eco_tourism' | 'exploitation'
 export type IslandEventKind = 'storm' | 'poaching' | 'oil_spill' | 'wildfire'
+export type SeasonId = 'dry' | 'rainy' | 'cyclone'
 export type EventResponse = 'engineer' | 'diplomat' | 'scout' | 'budget'
 export type CrisisKind = 'illicit_logging' | 'unrest' | 'cartel'
 export type CrisisChoice = 'social' | 'intervene' | 'compromise'
@@ -96,6 +97,7 @@ export type AlertKind =
   | 'village_intel'
   | 'poi_stress'
   | 'island_event'
+  | 'quest_complete'
 
 export interface Vec2 {
   x: number
@@ -218,6 +220,24 @@ export interface PoiRecord {
   pressure: number
   health: number
   intel: boolean
+  pressureCap?: number
+}
+
+export interface PoiQuest {
+  id: string
+  poiId: string
+  kind: PoiKind
+  progress: number
+  goal: number
+  done: boolean
+}
+
+export interface IslandBonuses {
+  batFood: number
+  surveyScale: number
+  fishingBonus: number
+  foodYieldScale: number
+  upkeepDiscount: number
 }
 
 export interface IslandEvent {
@@ -244,6 +264,18 @@ export interface CycleStats {
   hqUpkeep: number
   buildingUpkeep: number
   poiIncome: number
+  sawmillIncome: number
+  mineIncome: number
+  poiEcoIncome: number
+  poiExploitIncome: number
+  questGrant: number
+  wageScout: number
+  wageBuilder: number
+  wageEnvoy: number
+  sanctuaryUpkeep: number
+  degradedPenalty: number
+  upkeepDiscount: number
+  bioMultiplier: number
 }
 
 export interface EligibleTile {
@@ -296,6 +328,11 @@ export interface SimState {
   islandEvent: IslandEvent | null
   eventCooldown: number
   diplomatMediated: boolean
+  season: SeasonId
+  seasonCycles: number
+  quests: PoiQuest[]
+  questsCompleted: number
+  bonuses: IslandBonuses
   nextId: number
   cycleProgress: number
   lastCycle: CycleStats

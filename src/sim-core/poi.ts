@@ -60,10 +60,15 @@ export function canChooseRegime(phase: PoiPhase): boolean {
   return phase === 'discovered' || phase === 'sanctuary' || phase === 'eco_tourism' || phase === 'exploitation'
 }
 
+export function regimeRoles(regime: PoiRegime, kind: PoiKind): Array<'scout' | 'builder' | 'envoy'> {
+  if (regime === 'sanctuary') return ['scout', 'envoy']
+  if (regime === 'exploitation') return ['builder']
+  if (kind === 'terrace_shrine' || kind === 'turtle_beach') return ['envoy', 'builder']
+  return ['builder', 'envoy']
+}
+
 export function regimeRole(regime: PoiRegime): 'scout' | 'builder' | 'envoy' {
-  if (regime === 'sanctuary') return 'scout'
-  if (regime === 'exploitation') return 'builder'
-  return 'envoy'
+  return regimeRoles(regime, 'waterfall')[0] ?? 'builder'
 }
 
 export function cyclePoiPressure(poi: PoiRecord, mitigated: boolean): void {
@@ -71,6 +76,8 @@ export function cyclePoiPressure(poi: PoiRecord, mitigated: boolean): void {
   else if (poi.phase === 'eco_tourism') poi.pressure = Math.min(100, poi.pressure + (mitigated ? 0 : 1))
   else if (poi.phase === 'sanctuary') poi.pressure = Math.max(0, poi.pressure - 2)
   else if (poi.phase === 'degraded') poi.pressure = 100
+  const cap = poi.pressureCap ?? 100
+  if (poi.pressure > cap) poi.pressure = cap
   if (poi.pressure >= 100 && poi.phase !== 'hidden' && poi.phase !== 'discovered') {
     poi.phase = 'degraded'
   }
