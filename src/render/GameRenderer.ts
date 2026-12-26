@@ -25,7 +25,7 @@ import {
   type SpriteId,
 } from './spriteMap.ts'
 import { bakeTerrainChunks, kindSignature } from './terrain.ts'
-import { loadPoiSprites, type PoiSpritePack } from './poiAssets.ts'
+import { loadPoiSprites, type PoiSprite, type PoiSpritePack } from './poiAssets.ts'
 
 export interface BuildPreview {
   kind: BuildingKind
@@ -115,7 +115,7 @@ export class GameRenderer {
   private clouds: Graphics[] = []
   private cloudShadows: Graphics[] = []
   private waterAnim = new Graphics()
-  private landmarkAnims: { gfx: Graphics | Sprite; x: number; y: number; kind: string }[] = []
+  private landmarkAnims: { gfx: Graphics | Sprite; x: number; y: number; kind: string; overlay?: boolean; baseY?: number }[] = []
   private marineLife: Graphics[] = []
   private atmosphereTime = 0
   private coastTiles: { x: number; y: number }[] = []
@@ -1557,12 +1557,24 @@ export class GameRenderer {
     })
     this.landmarkAnims.forEach((item, i) => {
       const sprite = item.gfx instanceof Sprite
+      if (item.overlay) {
+        item.gfx.alpha = 0.2 + Math.sin(t * 2.6 + i) * 0.12
+        if (!sprite && item.baseY != null) item.gfx.y = item.baseY + Math.sin(t * 1.7 + i) * 1.1
+        return
+      }
+      if (sprite) {
+        item.gfx.alpha = 1
+        if (item.kind === 'fishing_bank' && item.baseY != null) {
+          item.gfx.y = item.baseY + Math.sin(t * 1.6 + i) * 1.35
+        }
+        return
+      }
       if (item.kind === 'waterfall') {
         item.gfx.alpha = 0.72 + Math.sin(t * 4 + i) * 0.18
-        if (!sprite) item.gfx.y = Math.sin(t * 3 + i) * 0.6
+        item.gfx.y = Math.sin(t * 3 + i) * 0.6
       } else if (item.kind === 'bat_cave') {
-        item.gfx.alpha = sprite ? 0.92 + Math.sin(t * 2.2 + i) * 0.06 : 0.35 + Math.max(0, Math.sin(t * 2.2 + i)) * 0.55
-        if (!sprite) item.gfx.x = Math.sin(t * 3.4 + i) * 3
+        item.gfx.alpha = 0.35 + Math.max(0, Math.sin(t * 2.2 + i)) * 0.55
+        item.gfx.x = Math.sin(t * 3.4 + i) * 3
       } else if (item.kind === 'turtle_beach' || item.kind === 'fishing_bank' || item.kind === 'coral_reef' || item.kind === 'hot_springs') {
         item.gfx.alpha = 0.82 + Math.sin(t * 1.6 + i) * 0.12
       }
@@ -1640,9 +1652,9 @@ export class GameRenderer {
   }
 
   private placeLandmark(tile: Tile, sx: number, sy: number): void {
-    const texture = tile.feature ? this.poiSprites[tile.feature] : undefined
-    if (texture && tile.feature) {
-      this.placePoiSprite(tile, sx, sy, texture)
+    const painted = tile.feature ? this.poiSprites[tile.feature] : undefined
+    if (painted && tile.feature) {
+      this.placePoiSprite(tile, sx, sy, painted)
       return
     }
     const g = new Graphics()
@@ -1861,37 +1873,32 @@ export class GameRenderer {
     this.landmarkAnims.push({ gfx: g, x: tile.x, y: tile.y, kind: tile.feature ?? '' })
   }
 
-  private placePoiSprite(tile: Tile, sx: number, sy: number, texture: Texture): void {
-    const sprite = new Sprite(texture)
-    sprite.anchor.set(0.5, 0.86)
-    sprite.position.set(sx, sy + 6)
-    const width = tile.feature === 'waterfall' || tile.feature === 'terrace_shrine' ? 92 : 78
-    sprite.scale.set(width / Math.max(1, texture.width))
-    const aboveCanopy = tile.feature === 'waterfall' || tile.feature === 'bat_cave' || tile.feature === 'terrace_shrine' || tile.feature === 'botanical_outpost' || tile.feature === 'hot_springs' || tile.feature === 'bauxite_pit'
-    sprite.zIndex = aboveCanopy ? 41500 + sy : sy + 2
+  private placePoiSprite(tile: Tile, sx: number, sy: number, painted: PoiSprite): void {
+    const sprite = new Sprite(painted.texture)
+    sprite.anchor.set(painted.anchorX, painted.anchorY)
+    sprite.position.set(sx, sy)
+    sprite.scale.set(painted.worldWidth / Math.max(1, painted.texture.width))
+    sprite.zIndex = 41500 + sy
     this.objects.addChild(sprite)
-    this.decorSprites.push({ sprite, x: tile.x, y: tile.y, pin: aboveCanopy })
-    this.landmarkAnims.push({ gfx: sprite, x: tile.x, y: tile.y, kind: tile.feature ?? '' })
-    if (tile.feature === 'waterfall' || tile.feature === 'hot_springs' || tile.feature === 'fishing_bank') {
+    this.decorSprites.push({ sprite, x: tile.x, y: tile.y, pin: true })
+    this.landmarkAnims.push({ gfx: sprite, x: tile.x, y: tile.y, kind: tile.feature ?? '', baseY: sy })
+    if (tile.feature === 'waterfall' || tile.feature === 'hot_springs') {
       const fx = new Graphics()
       if (tile.feature === 'waterfall') {
         for (let i = 0; i < 5; i++) {
-          fx.ellipse(sx - 10 + i * 5, sy - 8 - (i % 2) * 5, 4, 7)
-          fx.fill({ color: 0xf4fdff, alpha: 0.28 })
-        }
-      } else if (tile.feature === 'hot_springs') {
-        for (let i = 0; i < 4; i++) {
-          fx.ellipse(sx - 8 + i * 6, sy - 12 - (i % 2) * 6, 5, 8)
-          fx.fill({ color: 0xf4f7f2, alpha: 0.28 })
+          fx.ellipse(sx - 10 + i * 5, sy - 18 - (i % 2) * 6, 3.4, 6.2)
+          fx.fill({ color: 0xf4fdff, alpha: 0.26 })
         }
       } else {
-        fx.ellipse(sx + 16, sy + 8, 10, 3)
-        fx.fill({ color: 0xc4a46a, alpha: 0.7 })
+        for (let i = 0; i < 4; i++) {
+          fx.ellipse(sx - 8 + i * 6, sy - 16 - (i % 2) * 5, 4.2, 7)
+          fx.fill({ color: 0xf4f7f2, alpha: 0.24 })
+        }
       }
       fx.zIndex = sprite.zIndex + 1
       this.objects.addChild(fx)
-      this.decorSprites.push({ sprite: fx, x: tile.x, y: tile.y, pin: aboveCanopy })
-      this.landmarkAnims.push({ gfx: fx, x: tile.x, y: tile.y, kind: tile.feature })
+      this.decorSprites.push({ sprite: fx, x: tile.x, y: tile.y, pin: true })
+      this.landmarkAnims.push({ gfx: fx, x: tile.x, y: tile.y, kind: tile.feature, overlay: true, baseY: 0 })
     }
   }
 }
