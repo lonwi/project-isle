@@ -46,6 +46,8 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 .hud-layer .toast,
 .hud-layer .alert-card,
 .hud-layer .event-banner,
+.hud-layer .event-pill,
+.hud-layer .season-pill,
 .hud-layer .action-card,
 .hud-layer .build-bar,
 .hud-layer .inspector-card,
@@ -449,6 +451,159 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
 }
 .event-banner p { margin: 0; }
 .event-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.season-pill {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(224, 177, 90, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  cursor: default;
+  font-size: 12px;
+}
+.season-pill.dry { background: rgba(196, 146, 58, 0.22); }
+.season-pill.rainy { background: rgba(62, 140, 168, 0.28); }
+.season-pill.cyclone { background: rgba(90, 78, 140, 0.32); }
+.event-pill {
+  pointer-events: auto;
+  align-self: center;
+  z-index: 12;
+  border-radius: 999px;
+  padding: 8px 14px;
+  border: 1px solid rgba(224, 177, 90, 0.45);
+  background: rgba(8, 28, 26, 0.92);
+  color: var(--text);
+  cursor: pointer;
+}
+.quest-block { margin-top: 8px; }
+.quest-toggle {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--gold);
+  cursor: pointer;
+  padding: 0;
+}
+.story-modal {
+  background: rgba(4, 10, 12, 0.62);
+  backdrop-filter: blur(10px);
+  z-index: 18;
+  padding: 28px 18px;
+}
+.story-card {
+  width: min(680px, 100%);
+  max-height: min(90vh, 780px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  padding: 18px 22px 16px;
+  background: rgba(8, 24, 22, 0.94);
+  animation: story-in 280ms ease-out;
+}
+.story-scroll {
+  overflow: auto;
+  min-height: 0;
+  padding-right: 4px;
+}
+.story-card h2 { margin: 0 0 10px; font-size: 26px; }
+.story-kicker { margin: 0 0 6px; color: var(--gold); font-size: 12px; letter-spacing: 0.04em; }
+.story-lead { margin: 0 0 12px; color: #e7efe0; font-size: 15px; line-height: 1.45; }
+.story-choices { display: grid; gap: 10px; }
+.story-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(224, 177, 90, 0.28);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  cursor: pointer;
+}
+.story-choice:disabled { opacity: 0.62; cursor: not-allowed; }
+.story-choice span { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.story-choice em { font-style: normal; color: var(--gold); font-size: 12px; }
+.story-choice .reason { color: #f0b070; }
+.story-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; flex: 0 0 auto; }
+.story-hero {
+  position: relative;
+  height: 56px;
+  margin: -6px 0 14px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(20, 40, 36, 0.2), rgba(8, 20, 18, 0.55));
+}
+.story-hero i {
+  position: absolute;
+  display: block;
+  border-radius: 50%;
+  opacity: 0.8;
+}
+.story-hero.wildfire { background: linear-gradient(180deg, #3a1c10, #1a120e); }
+.story-hero.wildfire i {
+  width: 6px; height: 6px; background: #ffb15a;
+  animation: ember 1.6s ease-in infinite;
+}
+.story-hero.storm, .story-hero.cyclone { background: linear-gradient(180deg, #1a2740, #101820); }
+.story-hero.storm i, .story-hero.cyclone i {
+  width: 46px; height: 16px; border-radius: 20px; background: rgba(180, 200, 220, 0.35);
+  animation: cloud 3.4s linear infinite;
+}
+.story-hero.oil_spill { background: linear-gradient(180deg, #16343a, #0d1c18); }
+.story-hero.oil_spill i {
+  width: 70px; height: 10px; border-radius: 40%;
+  background: linear-gradient(90deg, #6ad0c8, #d0c060, #c070d0);
+  animation: sheen 2.8s ease-in-out infinite;
+}
+.story-hero.poaching { background: linear-gradient(180deg, #1a2a18, #101810); }
+.story-hero.poaching i {
+  width: 18px; height: 28px; border-radius: 40% 40% 20% 20%;
+  background: rgba(120, 170, 90, 0.35);
+  animation: canopy 2.4s ease-in-out infinite;
+}
+.story-hero.village { background: linear-gradient(180deg, #2a2418, #16140f); }
+.story-hero.village i {
+  width: 10px; height: 16px; border-radius: 40%;
+  background: #f0c56a;
+  box-shadow: 0 0 12px rgba(240, 197, 106, 0.7);
+  animation: lantern 2.2s ease-in-out infinite;
+}
+.story-hero i:nth-child(1) { left: 12%; top: 28%; animation-delay: 0s; }
+.story-hero i:nth-child(2) { left: 32%; top: 48%; animation-delay: 0.3s; }
+.story-hero i:nth-child(3) { left: 52%; top: 22%; animation-delay: 0.6s; }
+.story-hero i:nth-child(4) { left: 70%; top: 50%; animation-delay: 0.9s; }
+.story-hero i:nth-child(5) { left: 84%; top: 30%; animation-delay: 1.2s; }
+@keyframes story-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes ember {
+  0% { transform: translateY(18px); opacity: 0; }
+  40% { opacity: 1; }
+  100% { transform: translateY(-28px); opacity: 0; }
+}
+@keyframes cloud {
+  from { transform: translateX(-20px); }
+  to { transform: translateX(40px); }
+}
+@keyframes sheen {
+  0%, 100% { transform: translateX(0); opacity: 0.45; }
+  50% { transform: translateX(18px); opacity: 0.9; }
+}
+@keyframes canopy {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.7; }
+}
+@keyframes lantern {
+  0%, 100% { opacity: 0.55; transform: translateY(0); }
+  50% { opacity: 1; transform: translateY(-3px); }
+}
 .event-actions button, .poi-actions button {
   cursor: pointer;
   border-radius: 4px;
@@ -643,7 +798,7 @@ html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; back
   z-index: 12;
   width: min(320px, calc(100% - 24px));
 }
-.stat-pop { max-height: min(420px, calc(100vh - 110px)); overflow: auto; }
+.stat-pop { max-height: calc(100vh - 96px); overflow: auto; }
 .hq-panel { width: 100%; flex: 1; max-height: 100%; overflow: auto; }
 .hq-row { display: grid; grid-template-columns: 48px 1fr auto; gap: 8px; align-items: start; margin: 5px 0; }
 .hq-portrait { width: 46px; height: 46px; }

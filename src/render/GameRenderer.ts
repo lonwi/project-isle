@@ -25,6 +25,7 @@ import {
   type SpriteId,
 } from './spriteMap.ts'
 import { bakeTerrainChunks, kindSignature } from './terrain.ts'
+import { loadPoiSprites, type PoiSpritePack } from './poiAssets.ts'
 
 export interface BuildPreview {
   kind: BuildingKind
@@ -75,6 +76,9 @@ export class GameRenderer {
   private atlas: Atlas | null = null
   private pack: AssetPack | null = null
   private agentPack: AgentPack | null = null
+  private poiSprites: PoiSpritePack = {}
+  private rainGfx = new Graphics()
+  private season: SimState['season'] = 'dry'
   private world = new Container()
   private ground = new Container()
   private waterFx = new Container()
@@ -111,7 +115,7 @@ export class GameRenderer {
   private clouds: Graphics[] = []
   private cloudShadows: Graphics[] = []
   private waterAnim = new Graphics()
-  private landmarkAnims: { gfx: Graphics; x: number; y: number; kind: string }[] = []
+  private landmarkAnims: { gfx: Graphics | Sprite; x: number; y: number; kind: string }[] = []
   private marineLife: Graphics[] = []
   private atmosphereTime = 0
   private coastTiles: { x: number; y: number }[] = []
@@ -162,6 +166,7 @@ export class GameRenderer {
     this.atlas = bakeAtlas()
     this.pack = await loadAssetPack()
     this.agentPack = await loadAgentPack()
+    this.poiSprites = await loadPoiSprites()
     if (this.destroyed) {
       this.safeDestroyApp()
       return
@@ -176,6 +181,7 @@ export class GameRenderer {
     this.waterFx.addChild(this.waterAnim)
     this.fogSprite.anchor.set(0)
     this.fogLayer.addChild(this.fogSprite)
+    this.fx.addChild(this.rainGfx)
     this.world.addChild(this.ground, this.waterFx, this.objects, this.fogLayer, this.highlights, this.sites, this.agentFx, this.overlayLayer, this.fx)
     this.app.stage.addChild(this.world)
     this.bindInput()
@@ -215,6 +221,7 @@ export class GameRenderer {
     if (state.speed > 0) this.atmosphereTime += dt
     this.mapW = state.width
     this.mapH = state.height
+    this.season = state.season
     this.elevations = state.tiles.map((tile) => tile.elevation)
     const focusKey = `${state.seed}:${state.width}:${state.buildings.find((b) => b.kind === 'hq')?.x}`
     if (focusKey !== this.focusedKey) {
@@ -1549,17 +1556,32 @@ export class GameRenderer {
       }
     })
     this.landmarkAnims.forEach((item, i) => {
+      const sprite = item.gfx instanceof Sprite
       if (item.kind === 'waterfall') {
         item.gfx.alpha = 0.72 + Math.sin(t * 4 + i) * 0.18
-        item.gfx.y = Math.sin(t * 3 + i) * 0.6
+        if (!sprite) item.gfx.y = Math.sin(t * 3 + i) * 0.6
       } else if (item.kind === 'bat_cave') {
-        item.gfx.alpha = 0.35 + Math.max(0, Math.sin(t * 2.2 + i)) * 0.55
-        item.gfx.x = Math.sin(t * 3.4 + i) * 3
+        item.gfx.alpha = sprite ? 0.92 + Math.sin(t * 2.2 + i) * 0.06 : 0.35 + Math.max(0, Math.sin(t * 2.2 + i)) * 0.55
+        if (!sprite) item.gfx.x = Math.sin(t * 3.4 + i) * 3
       } else if (item.kind === 'turtle_beach' || item.kind === 'fishing_bank' || item.kind === 'coral_reef' || item.kind === 'hot_springs') {
         item.gfx.alpha = 0.82 + Math.sin(t * 1.6 + i) * 0.12
       }
     })
     this.drawMarineLife(t)
+    this.drawRain(t)
+  }
+
+  private drawRain(t: number): void {
+    this.rainGfx.clear()
+    if (this.season !== 'rainy') return
+    const span = Math.max(this.mapW, this.mapH) * TILE_W
+    for (let i = 0; i < 48; i++) {
+      const x = ((i * 97 + t * 40) % (span + 80)) - span / 2
+      const y = ((i * 53 + t * 90) % 420) - 40
+      this.rainGfx.moveTo(x, y)
+      this.rainGfx.lineTo(x - 4, y + 12)
+      this.rainGfx.stroke({ width: 1.1, color: 0xc8e8f0, alpha: 0.28 })
+    }
   }
 
   private drawWaterMotion(t: number): void {
@@ -1618,6 +1640,11 @@ export class GameRenderer {
   }
 
   private placeLandmark(tile: Tile, sx: number, sy: number): void {
+    const texture = tile.feature ? this.poiSprites[tile.feature] : undefined
+    if (texture && tile.feature) {
+      this.placePoiSprite(tile, sx, sy, texture)
+      return
+    }
     const g = new Graphics()
     const health = tile.featureHealth / 100
     if (tile.feature === 'waterfall') {
@@ -1832,6 +1859,40 @@ export class GameRenderer {
     this.objects.addChild(g)
     this.decorSprites.push({ sprite: g, x: tile.x, y: tile.y, pin: aboveCanopy })
     this.landmarkAnims.push({ gfx: g, x: tile.x, y: tile.y, kind: tile.feature ?? '' })
+  }
+
+  private placePoiSprite(tile: Tile, sx: number, sy: number, texture: Texture): void {
+    const sprite = new Sprite(texture)
+    sprite.anchor.set(0.5, 0.86)
+    sprite.position.set(sx, sy + 6)
+    const width = tile.feature === 'waterfall' || tile.feature === 'terrace_shrine' ? 92 : 78
+    sprite.scale.set(width / Math.max(1, texture.width))
+    const aboveCanopy = tile.feature === 'waterfall' || tile.feature === 'bat_cave' || tile.feature === 'terrace_shrine' || tile.feature === 'botanical_outpost' || tile.feature === 'hot_springs' || tile.feature === 'bauxite_pit'
+    sprite.zIndex = aboveCanopy ? 41500 + sy : sy + 2
+    this.objects.addChild(sprite)
+    this.decorSprites.push({ sprite, x: tile.x, y: tile.y, pin: aboveCanopy })
+    this.landmarkAnims.push({ gfx: sprite, x: tile.x, y: tile.y, kind: tile.feature ?? '' })
+    if (tile.feature === 'waterfall' || tile.feature === 'hot_springs' || tile.feature === 'fishing_bank') {
+      const fx = new Graphics()
+      if (tile.feature === 'waterfall') {
+        for (let i = 0; i < 5; i++) {
+          fx.ellipse(sx - 10 + i * 5, sy - 8 - (i % 2) * 5, 4, 7)
+          fx.fill({ color: 0xf4fdff, alpha: 0.28 })
+        }
+      } else if (tile.feature === 'hot_springs') {
+        for (let i = 0; i < 4; i++) {
+          fx.ellipse(sx - 8 + i * 6, sy - 12 - (i % 2) * 6, 5, 8)
+          fx.fill({ color: 0xf4f7f2, alpha: 0.28 })
+        }
+      } else {
+        fx.ellipse(sx + 16, sy + 8, 10, 3)
+        fx.fill({ color: 0xc4a46a, alpha: 0.7 })
+      }
+      fx.zIndex = sprite.zIndex + 1
+      this.objects.addChild(fx)
+      this.decorSprites.push({ sprite: fx, x: tile.x, y: tile.y, pin: aboveCanopy })
+      this.landmarkAnims.push({ gfx: fx, x: tile.x, y: tile.y, kind: tile.feature })
+    }
   }
 }
 
