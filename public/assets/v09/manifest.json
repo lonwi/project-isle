@@ -1,0 +1,98 @@
+{
+  "version": "0.9.0",
+  "pack": "selva-pois-v09",
+  "format": "webp",
+  "anchor_note": "anchor is normalized (x, y) within the sprite; y is the vertical centre of the ground/water base diamond",
+  "sprites": {
+    "waterfall": {
+      "file": "waterfall.webp",
+      "label": "Mist-Veil Waterfall",
+      "w": 320,
+      "h": 303,
+      "anchor": [
+        0.5,
+        0.82
+      ]
+    },
+    "bat_cave": {
+      "file": "bat_cave.webp",
+      "label": "Fruit-Bat Cavern",
+      "w": 320,
+      "h": 293,
+      "anchor": [
+        0.5,
+        0.82
+      ]
+    },
+    "turtle_beach": {
+      "file": "turtle_beach.webp",
+      "label": "Sea-Turtle Nesting Beach",
+      "w": 320,
+      "h": 251,
+      "anchor": [
+        0.5,
+        0.74
+      ]
+    },
+    "coral_reef": {
+      "file": "coral_reef.webp",
+      "label": "Gorgonian Coral Reef",
+      "w": 320,
+      "h": 235,
+      "anchor": [
+        0.5,
+        0.76
+      ]
+    },
+    "bauxite_pit": {
+      "file": "bauxite_pit.webp",
+      "label": "Abandoned Bauxite Pit",
+      "w": 320,
+      "h": 267,
+      "anchor": [
+        0.5,
+        0.79
+      ]
+    },
+    "botanical_outpost": {
+      "file": "botanical_outpost.webp",
+      "label": "Old Botanical Outpost",
+      "w": 320,
+      "h": 271,
+      "anchor": [
+        0.5,
+        0.81
+      ]
+    },
+    "terrace_shrine": {
+      "file": "terrace_shrine.webp",
+      "label": "Overgrown Terrace Shrine",
+      "w": 320,
+      "h": 285,
+      "anchor": [
+        0.5,
+        0.83
+      ]
+    },
+    "hot_springs": {
+      "file": "hot_springs.webp",
+      "label": "Sulfur Hot Springs",
+      "w": 320,
+      "h": 242,
+      "anchor": [
+        0.5,
+        0.77
+      ]
+    },
+    "fishing_bank": {
+      "file": "fishing_bank.webp",
+      "label": "Pelagic Upwelling Bank",
+      "w": 320,
+      "h": 236,
+      "anchor": [
+        0.5,
+        0.75
+      ]
+    }
+  }
+}
