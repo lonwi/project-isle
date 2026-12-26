@@ -2,6 +2,7 @@ import { LEGACY_SAVE_VERSION, SAVE_VERSION, START } from './constants.ts'
 import { refreshBuildingVision } from './fog.ts'
 import { placeLandmarks } from './mapgen.ts'
 import { migratePoiKind } from './poi.ts'
+import { unlockQuest } from './quests.ts'
 import { startingRoster, wageFor } from './roster.ts'
 import type { Agent, AgentRole, Biome, Building, PoiRecord, SimState, Tile, VillageStyle } from './types.ts'
 
@@ -90,6 +91,18 @@ export function migrateState(state: SimState): SimState {
     hqUpkeep: state.lastCycle?.hqUpkeep ?? 0,
     buildingUpkeep: state.lastCycle?.buildingUpkeep ?? 0,
     poiIncome: state.lastCycle?.poiIncome ?? 0,
+    sawmillIncome: state.lastCycle?.sawmillIncome ?? 0,
+    mineIncome: state.lastCycle?.mineIncome ?? 0,
+    poiEcoIncome: state.lastCycle?.poiEcoIncome ?? 0,
+    poiExploitIncome: state.lastCycle?.poiExploitIncome ?? 0,
+    questGrant: state.lastCycle?.questGrant ?? 0,
+    wageScout: state.lastCycle?.wageScout ?? 0,
+    wageBuilder: state.lastCycle?.wageBuilder ?? 0,
+    wageEnvoy: state.lastCycle?.wageEnvoy ?? 0,
+    sanctuaryUpkeep: state.lastCycle?.sanctuaryUpkeep ?? 0,
+    degradedPenalty: state.lastCycle?.degradedPenalty ?? 0,
+    upkeepDiscount: state.lastCycle?.upkeepDiscount ?? 0,
+    bioMultiplier: state.lastCycle?.bioMultiplier ?? 0.5 + (state.biodiversity ?? 0) / 100,
   }
   state.pendingGrant = state.pendingGrant ?? 0
   state.lastOneTimeSpend = state.lastOneTimeSpend ?? 0
@@ -106,6 +119,17 @@ export function migrateState(state: SimState): SimState {
   state.islandEvent = state.islandEvent ?? null
   state.eventCooldown = state.eventCooldown ?? 8
   state.diplomatMediated = Boolean(state.diplomatMediated)
+  state.season = state.season === 'rainy' || state.season === 'cyclone' ? state.season : 'dry'
+  state.seasonCycles = state.seasonCycles ?? 0
+  state.quests = Array.isArray(state.quests) ? state.quests : []
+  state.questsCompleted = state.questsCompleted ?? state.quests.filter((quest) => quest.done).length
+  state.bonuses = {
+    batFood: state.bonuses?.batFood ?? 0,
+    surveyScale: state.bonuses?.surveyScale ?? 1,
+    fishingBonus: state.bonuses?.fishingBonus ?? 0,
+    foodYieldScale: state.bonuses?.foodYieldScale ?? 1,
+    upkeepDiscount: state.bonuses?.upkeepDiscount ?? 0,
+  }
   if (state.pois.length === 0) state.pois = poisFromTiles(state, incomingVersion)
   if (incomingVersion < 5) {
     for (const tile of state.tiles) tile.explored = true
@@ -120,6 +144,7 @@ export function migrateState(state: SimState): SimState {
     tile.discovered = poi.phase !== 'hidden'
     tile.feature = poi.kind
     tile.featureHealth = poi.health
+    if (poi.phase !== 'hidden') state.quests = unlockQuest(state.quests, poi.kind, poi.id)
   }
   state.width = width
   state.height = height
