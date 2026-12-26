@@ -253,7 +253,11 @@ export function GameApp() {
   const [statPopover, setStatPopover] = useState<StatId | null>(null)
   const [statAnchor, setStatAnchor] = useState({ left: 96, top: 84 })
   const [showHq, setShowHq] = useState(false)
+  const [eventMinimized, setEventMinimized] = useState(false)
+  const [questsCollapsed, setQuestsCollapsed] = useState(true)
   const settingsSpeedRef = useRef<Speed | null>(null)
+  const eventSpeedRef = useRef<Speed | null>(null)
+  const eventKeyRef = useRef<string | null>(null)
   const guideTilesRef = useRef<{ x: number; y: number }[]>([])
   const surveyedAtStart = useRef(simRef.current.getState().tiles.filter((tile) => tile.surveyed).length)
   const cycleMark = useRef({
@@ -407,6 +411,11 @@ export function GameApp() {
           hudClock.current += dt * 1000
           if (hudClock.current >= GAME_CONFIG.hudIntervalMs) {
             hudClock.current = 0
+            const live = sim.getState()
+            if ((live.crisis || live.islandEvent) && live.speed !== 0) {
+              if (eventSpeedRef.current == null) eventSpeedRef.current = live.speed
+              sim.setSpeed(0)
+            }
             const snap = sim.snapshot()
             setHud((prev) => ({ ...prev, sim: snap }))
             setCameraView(renderer.getCameraView())
@@ -593,15 +602,20 @@ export function GameApp() {
       if (hud.showSettings) return
       if (e.code === 'Space') {
         e.preventDefault()
+        if (simRef.current.getState().crisis || simRef.current.getState().islandEvent) return
         audioRef.current.unlock()
         simRef.current.togglePause()
         audioRef.current.play('pause')
         pushHud()
       }
-      if (e.key === '1') simRef.current.setSpeed(1)
-      if (e.key === '2') simRef.current.setSpeed(2)
-      if (e.key === '3') simRef.current.setSpeed(3)
-      if (e.key === '0') simRef.current.setSpeed(0)
+      if (simRef.current.getState().crisis || simRef.current.getState().islandEvent) {
+        /* keep the island paused until the decision is made */
+      } else {
+        if (e.key === '1') simRef.current.setSpeed(1)
+        if (e.key === '2') simRef.current.setSpeed(2)
+        if (e.key === '3') simRef.current.setSpeed(3)
+        if (e.key === '0') simRef.current.setSpeed(0)
+      }
       const step = 36
       if (e.key === 'ArrowLeft' || e.key === 'a') rendererRef.current?.panBy(step, 0)
       if (e.key === 'ArrowRight' || e.key === 'd') rendererRef.current?.panBy(-step, 0)
@@ -658,7 +672,11 @@ export function GameApp() {
     else if (latestAlert.kind === 'build_complete') audioRef.current.play('build')
     else if (latestAlert.kind === 'grant' || latestAlert.kind === 'mission_won') audioRef.current.play('trust')
     else if (latestAlert.kind === 'crisis' || latestAlert.kind === 'trust_low') audioRef.current.play('crisis')
-  }, [latestAlert])
+    else if (latestAlert.kind === 'quest_complete') {
+      audioRef.current.play('trust')
+      toastText(t('quest.done', { name: t(`quest.${latestAlert.detail}` as MessageKey) }))
+    }
+  }, [latestAlert, t])
 
   useEffect(() => {
     if (!latestAlert || latestAlert.kind === 'survey') return
@@ -667,6 +685,7 @@ export function GameApp() {
   }, [latestAlert?.id, latestAlert?.kind])
 
   const setSpeed = (speed: Speed) => {
+    if ((hud.sim.crisis || hud.sim.islandEvent) && speed !== 0) return
     audioRef.current.unlock()
     simRef.current.setSpeed(speed)
     audioRef.current.play(speed === 0 ? 'pause' : 'click')
@@ -779,6 +798,34 @@ export function GameApp() {
   useEffect(() => {
     setLeftTab(hud.overlay === 'survey' ? 'survey' : 'guide')
   }, [hud.overlay])
+
+  const storyKey = hud.sim.crisis
+    ? `crisis:${hud.sim.crisis.kind}:${hud.sim.crisis.tick}`
+    : hud.sim.islandEvent
+      ? `event:${hud.sim.islandEvent.id}`
+      : null
+
+  useEffect(() => {
+    if (storyKey) {
+      if (eventKeyRef.current !== storyKey) {
+        eventKeyRef.current = storyKey
+        setEventMinimized(false)
+      }
+      if (eventSpeedRef.current == null) {
+        eventSpeedRef.current = simRef.current.getState().speed
+        simRef.current.setSpeed(0)
+        pushHud()
+      }
+      return
+    }
+    if (eventSpeedRef.current == null) return
+    const resume = eventSpeedRef.current
+    eventSpeedRef.current = null
+    eventKeyRef.current = null
+    setEventMinimized(false)
+    if (!showBriefing && !hud.showSettings) simRef.current.setSpeed(resume)
+    pushHud()
+  }, [storyKey, pushHud, showBriefing, hud.showSettings])
 
   const beginMission = (freeForm = false) => {
     setShowBriefing(false)
@@ -947,6 +994,13 @@ export function GameApp() {
             )
           })}
         </div>
+        <button
+          type="button"
+          className={`season-pill ${hud.sim.season}`}
+          title={t(`season.${hud.sim.season}.hint` as MessageKey)}
+        >
+          {t(`season.${hud.sim.season}` as MessageKey)}
+        </button>
         <div className="speed-row">
           {([0, 1, 2, 3] as Speed[]).map((speed) => (
             <button
@@ -1050,19 +1104,14 @@ export function GameApp() {
         <div className="hud-center">
           <div className="center-stack">
             {hud.toast && <div className="toast glass">{hud.toast}</div>}
-            {hud.sim.islandEvent && (
-              <div className="event-banner glass">
-                <strong>{t(`event.${hud.sim.islandEvent.kind}` as MessageKey)}</strong>
-                <p>{t(`event.${hud.sim.islandEvent.kind}.body` as MessageKey)}</p>
-                <p className="muted">{t('event.window', { n: hud.sim.islandEvent.cyclesLeft })}</p>
-                <div className="event-actions">
-                  <button onClick={() => respondEvent('engineer')}>{t('event.send_engineer')}</button>
-                  <button onClick={() => respondEvent('diplomat')}>{t('event.send_diplomat')}</button>
-                  <button onClick={() => respondEvent('scout')}>{t('event.send_scout')}</button>
-                  <button onClick={() => respondEvent('budget')}>{t('event.budget')}</button>
-                  <button onClick={() => rendererRef.current?.focusTile(hud.sim.islandEvent!.x, hud.sim.islandEvent!.y)}>{t('event.jump')}</button>
-                </div>
-              </div>
+            {storyKey && eventMinimized && (
+              <button
+                type="button"
+                className="event-pill glass"
+                onClick={() => setEventMinimized(false)}
+              >
+                {t('event.open')}
+              </button>
             )}
             {latestAlert && latestAlert.kind !== 'survey' && latestAlert.kind !== 'island_event' && dismissedAlertId !== latestAlert.id && (
               <div className="alert-card glass">
@@ -1242,6 +1291,16 @@ export function GameApp() {
                     <MissionBar label={t('mission.bio', { n: mission.biodiversity })} now={hud.sim.biodiversity} goal={mission.biodiversity} text={t('mission.progress', { now: hud.sim.biodiversity, goal: mission.biodiversity })} />
                     <MissionBar label={t('mission.trust', { n: mission.trust })} now={Math.round(hud.sim.village.trust)} goal={mission.trust} text={t('mission.progress', { now: Math.round(hud.sim.village.trust), goal: mission.trust })} />
                     <p className={hud.sim.sanctuaryFound ? 'done' : ''}>{t('mission.sanctuary')} · {hud.sim.sanctuaryFound ? '1 / 1' : '0 / 1'}</p>
+                    <div className="quest-block">
+                      <button type="button" className="quest-toggle" onClick={() => setQuestsCollapsed((v) => !v)}>
+                        {t('quest.title')} · {t('quest.progress', { done: hud.sim.questsCompleted, total: 9 })}
+                      </button>
+                      {!questsCollapsed && hud.sim.quests.map((quest) => (
+                        <p key={quest.id} className={quest.done ? 'done' : ''}>
+                          {t('quest.line', { name: t(`quest.${quest.kind}` as MessageKey), now: quest.progress, goal: quest.goal })}
+                        </p>
+                      ))}
+                    </div>
                   </>
                 )}
               </aside>
@@ -1339,6 +1398,28 @@ export function GameApp() {
                                     {poi.phase === 'degraded' && (
                                       <button onClick={() => { const result = simRef.current.restorePoi(selectedTile.x, selectedTile.y); if (!result.ok) toast(result.reason as MessageKey); else audioRef.current.play('dispatch'); pushHud() }}>{t('poi.restore')}</button>
                                     )}
+                                    {(() => {
+                                      const quest = hud.sim.quests.find((item) => item.poiId === poi.id)
+                                      const crew = simRef.current.poiCrew(poi.x, poi.y)
+                                      return (
+                                        <>
+                                          {quest && (
+                                            <p className={quest.done ? 'done' : 'muted'}>
+                                              {quest.done
+                                                ? t('quest.complete')
+                                                : t('quest.line', { name: t(`quest.${quest.kind}` as MessageKey), now: quest.progress, goal: quest.goal })}
+                                            </p>
+                                          )}
+                                          {crew && (
+                                            <p className="muted">
+                                              {crew.progress > 0
+                                                ? t('quest.working', { name: crew.name, pct: crew.progress })
+                                                : t('quest.crew', { name: crew.name, eta: crew.eta })}
+                                            </p>
+                                          )}
+                                        </>
+                                      )
+                                    })()}
                                   </>
                                 )
                               })()}
@@ -1435,6 +1516,9 @@ export function GameApp() {
                 </div>
                 <p><b>{report.value}</b></p>
                 <p className="muted">{t(`pill.about.${statPopover}` as MessageKey)}</p>
+                {statPopover === 'emu' && (
+                  <p className="muted">{t('flow.bioMul')}: {hud.sim.lastCycle.bioMultiplier.toFixed(2)}</p>
+                )}
                 <strong>{t('pill.sources')}</strong>
                 {report.sources.map((line) => (
                   <p key={line.key}>{t(line.key as MessageKey)}: +{line.amount}</p>
@@ -1459,26 +1543,102 @@ export function GameApp() {
       )}
       </div>
 
-      {hud.sim.crisis && (
-        <div className="modal">
-          <div className="modal-card glass">
-            <h2>{t(`crisis.${hud.sim.crisis.kind}` as MessageKey)}</h2>
-            <p>{t(`crisis.${hud.sim.crisis.kind}.body` as MessageKey)}</p>
-            {(['social', 'intervene', 'compromise'] as CrisisChoice[]).map((choice) => (
-              <button
-                key={choice}
-                className="choice"
-                onClick={() => {
-                  const result = simRef.current.resolveCrisis(choice)
-                  if (!result.ok) toast(result.reason as MessageKey)
-                  else audioRef.current.play('trust')
-                  pushHud()
-                }}
-              >
-                <strong>{t(`crisis.${choice}` as MessageKey)}</strong>
-                <span>{t(`crisis.${choice}.body` as MessageKey)}</span>
-              </button>
-            ))}
+      {storyKey && !eventMinimized && (
+        <div className={`modal story-modal ${hud.sim.crisis ? 'village' : hud.sim.islandEvent?.kind ?? 'village'}`}>
+          <div className="story-card glass">
+            <div className={`story-hero ${hud.sim.crisis ? 'village' : hud.sim.islandEvent?.kind ?? 'village'}`} aria-hidden="true">
+              <i /><i /><i /><i /><i />
+            </div>
+            <div className="story-scroll">
+            {hud.sim.crisis ? (
+              <>
+                <p className="story-kicker">{t('event.paused')}</p>
+                <h2>{t(`crisis.${hud.sim.crisis.kind}` as MessageKey)}</h2>
+                <p className="story-lead">{t(`crisis.${hud.sim.crisis.kind}.body` as MessageKey)}</p>
+                <div className="story-choices">
+                  {(['social', 'intervene', 'compromise'] as CrisisChoice[]).map((choice) => {
+                    const reason =
+                      choice === 'social' && hud.sim.emu < 60
+                        ? t('event.need_budget', { n: 60 })
+                        : choice === 'intervene' && !hud.sim.agents.some((agent) => agent.role === 'envoy')
+                          ? t('crisis.need_envoy')
+                          : null
+                    return (
+                      <button
+                        key={choice}
+                        type="button"
+                        className="story-choice"
+                        disabled={Boolean(reason)}
+                        onClick={() => {
+                          const result = simRef.current.resolveCrisis(choice)
+                          if (!result.ok) toast(result.reason as MessageKey)
+                          else audioRef.current.play('trust')
+                          pushHud()
+                        }}
+                      >
+                        <strong>{t(`crisis.${choice}` as MessageKey)}</strong>
+                        <span>{t(`crisis.${choice}.body` as MessageKey)}</span>
+                        <em>{t(`crisis.badge.${choice}` as MessageKey)}</em>
+                        {reason && <small className="reason">{reason}</small>}
+                      </button>
+                    )
+                  })}
+                </div>
+              </>
+            ) : hud.sim.islandEvent ? (
+              <>
+                <p className="story-kicker">{t('event.paused')}</p>
+                <h2>{t(`event.${hud.sim.islandEvent.kind}` as MessageKey)}</h2>
+                <p className="story-lead">{t(`event.${hud.sim.islandEvent.kind}.body` as MessageKey)}</p>
+                <p className="muted">{t('event.window', { n: hud.sim.islandEvent.cyclesLeft })}</p>
+                <div className="story-choices">
+                  {([
+                    ['engineer', 'builder', 'event.send_engineer', 'event.send_engineer.sub', 'event.badge.engineer'],
+                    ['diplomat', 'envoy', 'event.send_diplomat', 'event.send_diplomat.sub', 'event.badge.diplomat'],
+                    ['scout', 'scout', 'event.send_scout', 'event.send_scout.sub', 'event.badge.scout'],
+                    ['budget', null, 'event.budget', 'event.budget.sub', 'event.badge.budget'],
+                  ] as const).map(([action, role, title, sub, badge]) => {
+                    const reason =
+                      action === 'budget' && hud.sim.emu < 40
+                        ? t('event.need_budget', { n: 40 })
+                        : role && !hud.sim.agents.some((agent) => agent.role === role)
+                          ? t('event.need_agent')
+                          : null
+                    return (
+                      <button
+                        key={action}
+                        type="button"
+                        className="story-choice"
+                        disabled={Boolean(reason)}
+                        onClick={() => respondEvent(action)}
+                      >
+                        <strong>{t(title)}</strong>
+                        <span>{t(sub)}</span>
+                        <em>{t(badge)}</em>
+                        {reason && <small className="reason">{reason}</small>}
+                      </button>
+                    )
+                  })}
+                </div>
+              </>
+            ) : null}
+            </div>
+            <div className="story-foot">
+              <button type="button" onClick={() => setEventMinimized(true)}>{t('event.minimize')}</button>
+              {(hud.sim.islandEvent || hud.sim.crisis) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const spot = hud.sim.islandEvent
+                      ?? hud.sim.buildings.find((building) => building.kind === 'village')
+                    if (spot) rendererRef.current?.focusTile(spot.x, spot.y)
+                    setEventMinimized(true)
+                  }}
+                >
+                  {t('event.jump')}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
